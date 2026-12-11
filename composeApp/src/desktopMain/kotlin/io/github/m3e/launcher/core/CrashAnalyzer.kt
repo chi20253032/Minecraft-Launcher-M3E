@@ -10,6 +10,8 @@ sealed interface CrashFix {
     data object UseRecommendedJava : CrashFix
     data object OpenModsFolder : CrashFix
     data object Repair : CrashFix
+    /** Skip the pre-launch dependency check once. */
+    data object LaunchAnyway : CrashFix
 }
 
 data class Diagnosis(val title: String, val detail: String, val fix: CrashFix? = null)

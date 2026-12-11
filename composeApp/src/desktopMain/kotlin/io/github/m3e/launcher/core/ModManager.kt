@@ -46,6 +46,8 @@ class ModManager(
         indexFile(inst).takeIf { it.isFile }?.let { runCatching { AppJson.decodeFromString(indexSer, it.readText()).toMutableMap() }.getOrNull() }
             ?: mutableMapOf()
 
+    fun saveIndexPublic(inst: Instance, map: Map<String, InstalledContent>) = saveIndex(inst, map)
+
     private fun saveIndex(inst: Instance, map: Map<String, InstalledContent>) =
         indexFile(inst).writeText(AppJson.encodeToString(indexSer, map))
 
@@ -153,5 +155,76 @@ class ModManager(
 
     suspend fun applyUpdate(inst: Instance, u: UpdateInfo): InstallResult =
         install(inst, u.latest.copy(dependencies = emptyList()), ContentKind.MOD, u.content.displayName)
-}
 
+    // ------------------------------------------------------------ snapshots
+
+    private fun snapshotDir(inst: Instance) = File(storage.instanceDir(inst.id), "snapshots").apply { mkdirs() }
+
+    fun snapshots(inst: Instance): List<File> = snapshotDir(inst).listFiles { f -> f.extension == "zip" }.orEmpty().sortedByDescending { it.lastModified() }
+
+    /** Saves mods/ and the content index so a bad update can be rolled back. Keeps the newest 10. */
+    fun snapshot(inst: Instance, label: String): File = run {
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss").format(java.util.Date())
+        val out = File(snapshotDir(inst), "$stamp ${label.replace(Regex("[\\\\/:*?\"<>|]"), "_")}.zip")
+        java.util.zip.ZipOutputStream(out.outputStream().buffered()).use { zos ->
+            val mods = File(storage.gameDir(inst), "mods")
+            mods.listFiles().orEmpty().filter { it.isFile }.forEach { f ->
+                zos.putNextEntry(java.util.zip.ZipEntry("mods/" + f.name)); f.inputStream().use { it.copyTo(zos) }; zos.closeEntry()
+            }
+            indexFile(inst).takeIf { it.isFile }?.let { f -> zos.putNextEntry(java.util.zip.ZipEntry("content.json")); f.inputStream().use { it.copyTo(zos) }; zos.closeEntry() }
+        }
+        snapshots(inst).drop(10).forEach { it.delete() }
+        out
+    }
+
+    /** Replaces mods/ with the snapshot's contents. The current state is snapshotted first. */
+    fun rollback(inst: Instance, snap: File) {
+        snapshot(inst, "before rollback")
+        val mods = File(storage.gameDir(inst), "mods")
+        mods.listFiles().orEmpty().filter { it.isFile }.forEach { it.delete() }
+        java.util.zip.ZipFile(snap).use { z ->
+            for (e in z.entries()) {
+                if (e.isDirectory) continue
+                val target = if (e.name == "content.json") indexFile(inst) else File(mods, e.name.removePrefix("mods/"))
+                if (!target.canonicalPath.startsWith(storage.instanceDir(inst.id).canonicalPath)) continue
+                target.parentFile.mkdirs()
+                z.getInputStream(e).use { i -> target.outputStream().use { i.copyTo(it) } }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ bulk / upgrade
+
+    fun setEnabledAll(inst: Instance, items: List<LocalContent>, enabled: Boolean) = items.forEach { if (it.enabled != enabled) setEnabled(inst, it, enabled) }
+
+    data class UpgradePlan(val updates: List<UpdateInfo>, val unavailable: List<LocalContent>, val unknown: List<LocalContent>)
+
+    /** What happens to the installed mods if the instance moves to [targetMc]. */
+    suspend fun planUpgrade(inst: Instance, targetMc: String): UpgradePlan = withContext(Dispatchers.IO) {
+        val mods = list(inst, ContentKind.MOD).filter { it.enabled }
+        val known = mods.filter { it.meta != null }
+        val updates = mutableListOf<UpdateInfo>()
+        val unavailable = mutableListOf<LocalContent>()
+        val mr = known.filter { it.meta!!.provider == "modrinth" }.associateBy { it.meta!!.sha1 ?: it.file.sha1() }
+        val found = modrinth.latestFor(mr.keys.toList(), targetMc, inst.loader)
+        for ((sha, c) in mr) found[sha]?.let { updates += UpdateInfo(c, it) } ?: run { unavailable += c }
+        val cf = curseForge()
+        for (c in known.filter { it.meta!!.provider == "curseforge" }) {
+            val latest = if (cf.available) runCatching { cf.versions(c.meta!!.projectId, targetMc, inst.loader).firstOrNull() }.getOrNull() else null
+            if (latest != null) updates += UpdateInfo(c, latest) else unavailable += c
+        }
+        UpgradePlan(updates, unavailable, mods.filter { it.meta == null })
+    }
+
+    /** Applies a plan: snapshot, update what can be updated, disable the rest. */
+    suspend fun applyUpgrade(inst: Instance, plan: UpgradePlan): Instance {
+        snapshot(inst, "before upgrade")
+        for (u in plan.updates) applyUpdate(inst, u)
+        plan.unavailable.forEach { setEnabled(inst, it, false) }
+        return inst
+    }
+
+    /** The provider projects installed in an instance, for mod sets. */
+    fun savedProjects(inst: Instance): List<io.github.m3e.launcher.model.SavedProject> =
+        index(inst).values.filter { it.folder == "mods" }.map { io.github.m3e.launcher.model.SavedProject(it.provider, it.projectId, it.title, "MOD") }.distinctBy { it.id }
+}

@@ -61,6 +61,20 @@ data class ProjectFile(
     val manualUrl: String? = null,
     /** "release", "beta" or "alpha". */
     val channel: String = "release",
+    /** Markdown/plain changelog when the provider includes it in version lists (Modrinth). */
+    val changelog: String? = null,
+    /** Modrinth server_side support: "required", "optional", "unsupported" or null. */
+    val serverSide: String? = null,
+)
+
+/** Long description and pictures for the project detail page. */
+data class ProjectDetails(
+    val body: String,
+    val gallery: List<String>,
+    val categories: List<String> = emptyList(),
+    val sourceUrl: String? = null,
+    val issuesUrl: String? = null,
+    val serverSide: String? = null,
 )
 
 /** Chooses which version to recommend and which ones count as test builds. */
@@ -87,6 +101,8 @@ interface ModProvider {
     suspend fun search(query: String, kind: ContentKind, mc: String?, loader: LoaderType?, offset: Int = 0): List<ProjectHit>
     suspend fun versions(projectId: String, mc: String?, loader: LoaderType?, kind: ContentKind = ContentKind.MOD): List<ProjectFile>
     suspend fun project(projectId: String): ProjectHit?
+    suspend fun details(projectId: String): ProjectDetails? = null
+    suspend fun changelog(file: ProjectFile): String? = file.changelog
 }
 
 // ---------------------------------------------------------------- Modrinth
@@ -106,7 +122,11 @@ class ModrinthApi(private val http: HttpClient) : ModProvider {
         val id: String, val slug: String, val title: String, val description: String = "",
         @SerialName("icon_url") val iconUrl: String? = null, val downloads: Long = 0,
         @SerialName("project_type") val projectType: String = "mod",
+        val body: String = "", val gallery: List<Gallery> = emptyList(), val categories: List<String> = emptyList(),
+        @SerialName("source_url") val sourceUrl: String? = null, @SerialName("issues_url") val issuesUrl: String? = null,
+        @SerialName("server_side") val serverSide: String? = null,
     )
+    @Serializable private data class Gallery(val url: String, val featured: Boolean = false)
     @Serializable data class Version(
         val id: String, @SerialName("project_id") val projectId: String, val name: String = "",
         @SerialName("version_number") val versionNumber: String = "",
@@ -114,6 +134,7 @@ class ModrinthApi(private val http: HttpClient) : ModProvider {
         val loaders: List<String> = emptyList(), val files: List<VFile> = emptyList(),
         val dependencies: List<Dep> = emptyList(),
         @SerialName("version_type") val versionType: String = "release",
+        val changelog: String? = null,
     )
     @Serializable data class VFile(val url: String, val filename: String, val primary: Boolean = false, val hashes: Map<String, String> = emptyMap())
     @Serializable data class Dep(
@@ -145,6 +166,24 @@ class ModrinthApi(private val http: HttpClient) : ModProvider {
         if (!res.status.isSuccess()) return null
         val p = res.body<Project>()
         return ProjectHit(id, p.id, p.slug, p.title, p.description, "", p.iconUrl, p.downloads, "https://modrinth.com/${p.projectType}/${p.slug}")
+    }
+
+    override suspend fun details(projectId: String): ProjectDetails? {
+        val res = http.get("$base/project/$projectId")
+        if (!res.status.isSuccess()) return null
+        val p = res.body<Project>()
+        return ProjectDetails(p.body, p.gallery.sortedByDescending { it.featured }.map { it.url }, p.categories, p.sourceUrl, p.issuesUrl, p.serverSide)
+    }
+
+    /** project id -> server_side value, for building server packs. */
+    suspend fun serverSides(projectIds: List<String>): Map<String, String> {
+        if (projectIds.isEmpty()) return emptyMap()
+        val out = HashMap<String, String>()
+        for (chunk in projectIds.chunked(100)) {
+            val res = http.get("$base/projects") { parameter("ids", chunk.joinToString(",", "[", "]") { "\"$it\"" }) }
+            if (res.status.isSuccess()) res.body<List<Project>>().forEach { p -> p.serverSide?.let { out[p.id] = it } }
+        }
+        return out
     }
 
     override suspend fun versions(projectId: String, mc: String?, loader: LoaderType?, kind: ContentKind): List<ProjectFile> {
@@ -197,6 +236,7 @@ class ModrinthApi(private val http: HttpClient) : ModProvider {
                 Dependency(it.projectId!!, it.versionId, it.type == "required", it.type == "incompatible")
             },
             channel = versionType,
+            changelog = changelog,
         )
     }
 }
@@ -215,8 +255,10 @@ class CurseForgeApi(private val http: HttpClient, private val apiKey: String) : 
         val links: Links? = null,
     )
     @Serializable private data class Author(val name: String)
+    @Serializable private data class Shot(val url: String)
+    @Serializable private data class CfModFull(val screenshots: List<Shot> = emptyList(), val links: Links? = null)
     @Serializable private data class Logo(val thumbnailUrl: String? = null)
-    @Serializable private data class Links(val websiteUrl: String? = null)
+    @Serializable private data class Links(val websiteUrl: String? = null, val sourceUrl: String? = null, val issuesUrl: String? = null)
     @Serializable data class CfFile(
         val id: Long, val modId: Long, val displayName: String = "", val fileName: String,
         val downloadUrl: String? = null, val hashes: List<Hash> = emptyList(),
@@ -251,6 +293,19 @@ class CurseForgeApi(private val http: HttpClient, private val apiKey: String) : 
     override suspend fun project(projectId: String): ProjectHit? {
         val res = http.get("$base/mods/$projectId") { auth() }
         return if (res.status.isSuccess()) res.body<Wrap<CfMod>>().data.toHit() else null
+    }
+
+    override suspend fun details(projectId: String): ProjectDetails? {
+        val desc = http.get("$base/mods/$projectId/description") { auth() }
+        if (!desc.status.isSuccess()) return null
+        val html = desc.body<Wrap<String>>().data
+        val mod = runCatching { http.get("$base/mods/$projectId") { auth() }.body<Wrap<CfModFull>>().data }.getOrNull()
+        return ProjectDetails(htmlToText(html), mod?.screenshots?.map { it.url }.orEmpty(), sourceUrl = mod?.links?.sourceUrl, issuesUrl = mod?.links?.issuesUrl)
+    }
+
+    override suspend fun changelog(file: ProjectFile): String? {
+        val res = http.get("$base/mods/${file.projectId}/files/${file.versionId}/changelog") { auth() }
+        return if (res.status.isSuccess()) htmlToText(res.body<Wrap<String>>().data) else null
     }
 
     private fun CfMod.toHit() = ProjectHit(
@@ -350,3 +405,11 @@ class CurseForgeApi(private val http: HttpClient, private val apiKey: String) : 
         }
     }
 }
+
+/** Very small HTML to plain-text conversion for CurseForge descriptions and changelogs. */
+fun htmlToText(html: String): String = html
+    .replace(Regex("(?i)<br\\s*/?>|</p>|</li>|</h[1-6]>|</div>"), "\n")
+    .replace(Regex("(?i)<li[^>]*>"), "• ")
+    .replace(Regex("<[^>]+>"), "")
+    .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'")
+    .lines().map { it.trim() }.joinToString("\n").replace(Regex("\n{3,}"), "\n\n").trim()

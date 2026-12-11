@@ -10,6 +10,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.History
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -82,6 +89,21 @@ fun DiscoverScreen(state: AppState) {
         OutlinedTextField(query, { query = it; state.discoverQuery = it }, Modifier.fillMaxWidth(), placeholder = { Text(tr("検索…")) }, leadingIcon = { Icon(Icons.Outlined.Search, null) },
             singleLine = true, shape = MaterialTheme.shapes.extraLarge)
         ProgressPanel(state.progress["modpack"], Modifier.padding(top = 8.dp))
+        val saved = (state.settings.favorites.map { it to true } + state.settings.recent.map { it to false })
+            .filter { (p, _) -> p.kind == kind.name && p.provider == providerId }.distinctBy { it.first.id }
+        if (query.isBlank() && saved.isNotEmpty()) {
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            androidx.compose.foundation.lazy.LazyRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(saved.size) { i ->
+                    val (p, fav) = saved[i]
+                    androidx.compose.material3.AssistChip(
+                        onClick = { scope.launch { runCatching { state.mods.provider(p.provider).project(p.id) }.getOrNull()?.let { selected = it } } },
+                        label = { Text(p.title) },
+                        leadingIcon = { Icon(if (fav) Icons.Filled.Star else Icons.Outlined.History, null, Modifier.size(18.dp)) },
+                    )
+                }
+            }
+        }
         Box(Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp)) {
             when {
                 loading -> ContainedLoadingIndicator(Modifier.align(Alignment.Center).size(72.dp))
@@ -92,7 +114,7 @@ fun DiscoverScreen(state: AppState) {
             }
         }
     }
-    selected?.let { hit -> VersionsDialog(state, hit, kind, target) { selected = null } }
+    selected?.let { hit -> ProjectDialog(state, hit, kind, target) { selected = null } }
 }
 
 @Composable
@@ -111,6 +133,10 @@ private fun HitCard(state: AppState, hit: ProjectHit, kind: ContentKind, target:
                     Icon(Icons.Outlined.Download, null, Modifier.size(16.dp)); Text(formatCount(hit.downloads), style = MaterialTheme.typography.labelLarge)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    val fav = state.isFavorite(hit)
+                    IconButton(onClick = { state.toggleFavorite(hit, kind) }) {
+                        Icon(if (fav) Icons.Filled.Star else Icons.Outlined.StarOutline, tr("お気に入り"), tint = if (fav) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Unspecified)
+                    }
                     IconButton(onClick = { Platform.openInBrowser(hit.pageUrl) }) { Icon(Icons.Outlined.OpenInNew, tr("ページを開く")) }
                     val busy = state.progress.containsKey("quick:${hit.id}") || state.progress.containsKey("mod:${hit.id}")
                     androidx.compose.material3.FilledTonalButton(
@@ -129,7 +155,84 @@ private fun HitCard(state: AppState, hit: ProjectHit, kind: ContentKind, target:
 }
 
 @Composable
-private fun VersionsDialog(state: AppState, hit: ProjectHit, kind: ContentKind, target: Instance?, onDismiss: () -> Unit) {
+private fun ProjectDialog(state: AppState, hit: ProjectHit, kind: ContentKind, target: Instance?, onDismiss: () -> Unit) {
+    var tab by remember { mutableStateOf(1) }
+    var details by remember { mutableStateOf<io.github.m3e.launcher.api.ProjectDetails?>(null) }
+    var loadingDetails by remember { mutableStateOf(true) }
+    LaunchedEffect(hit.id) {
+        details = runCatching { state.mods.provider(hit.provider).details(hit.id) }.getOrNull()
+        loadingDetails = false
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RemoteIcon(state.http, hit.iconUrl, hit.title, 48.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(hit.title)
+                    if (hit.author.isNotBlank()) Text("by ${hit.author}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = { state.toggleFavorite(hit, kind) }) {
+                    Icon(if (state.isFavorite(hit)) Icons.Filled.Star else Icons.Outlined.StarOutline, tr("お気に入り"))
+                }
+            }
+        },
+        text = {
+            Column(Modifier.width(680.dp).heightIn(max = 560.dp)) {
+                androidx.compose.material3.SecondaryTabRow(selectedTabIndex = tab) {
+                    androidx.compose.material3.Tab(tab == 0, { tab = 0 }, text = { Text(tr("説明")) })
+                    androidx.compose.material3.Tab(tab == 1, { tab = 1 }, text = { Text(tr("バージョン")) })
+                }
+                Spacer(Modifier.height(8.dp))
+                if (tab == 0) DetailsPane(state, hit, details, loadingDetails)
+                else VersionsPane(state, hit, kind, target, onDismiss)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(tr("閉じる")) } },
+    )
+}
+
+@Composable
+private fun DetailsPane(state: AppState, hit: ProjectHit, d: io.github.m3e.launcher.api.ProjectDetails?, loading: Boolean) {
+    if (loading) { ContainedLoadingIndicator(); return }
+    if (d == null) { Text(hit.description); return }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (d.gallery.isNotEmpty()) item {
+            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(d.gallery.take(12).size) { i ->
+                    val img = rememberRemoteImage(state.http, d.gallery[i])
+                    androidx.compose.material3.Card(shape = MaterialTheme.shapes.medium) {
+                        if (img != null) androidx.compose.foundation.Image(img, null, Modifier.height(150.dp).width(266.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                        else Box(Modifier.height(150.dp).width(266.dp))
+                    }
+                }
+            }
+        }
+        if (d.categories.isNotEmpty()) item {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { d.categories.take(6).forEach { androidx.compose.material3.SuggestionChip({}, label = { Text(it) }) } }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { Platform.openInBrowser(hit.pageUrl) }) { Text(tr("ページを開く")) }
+                d.sourceUrl?.let { u -> OutlinedButton(onClick = { Platform.openInBrowser(u) }) { Text(tr("ソースコード")) } }
+                d.issuesUrl?.let { u -> OutlinedButton(onClick = { Platform.openInBrowser(u) }) { Text(tr("不具合報告")) } }
+            }
+        }
+        item { androidx.compose.foundation.text.selection.SelectionContainer { Text(cleanMarkdown(d.body), style = MaterialTheme.typography.bodyMedium) } }
+    }
+}
+
+/** Readable plain text from Modrinth markdown (images and HTML removed, links reduced to their text). */
+internal fun cleanMarkdown(md: String): String = md
+    .replace(Regex("!\\[[^\\]]*]\\([^)]*\\)"), "")
+    .replace(Regex("\\[([^\\]]*)]\\([^)]*\\)"), "$1")
+    .let { io.github.m3e.launcher.api.htmlToText(it) }
+    .replace(Regex("(?m)^#{1,6}\\s*"), "")
+    .replace("**", "").replace("__", "")
+
+@Composable
+private fun VersionsPane(state: AppState, hit: ProjectHit, kind: ContentKind, target: Instance?, onDismiss: () -> Unit) {
     val versions = remember { mutableStateListOf<ProjectFile>() }
     var loading by remember { mutableStateOf(true) }
     var allVersions by remember { mutableStateOf(false) }
@@ -143,11 +246,9 @@ private fun VersionsDialog(state: AppState, hit: ProjectHit, kind: ContentKind, 
             .onFailure { state.notify(it.message ?: tr("取得に失敗しました")) }
         loading = false
     }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(hit.title) },
-        text = {
-            Column(Modifier.width(560.dp).heightIn(max = 480.dp)) {
+    run {
+        run {
+            Column {
                 Text(if (kind == ContentKind.MODPACK) tr("新しいインスタンスとしてインストールします") else tr("インストール先: {0}", target?.name ?: tr("(インスタンスがありません)")),
                     style = MaterialTheme.typography.bodyMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -165,7 +266,11 @@ private fun VersionsDialog(state: AppState, hit: ProjectHit, kind: ContentKind, 
                 LazyColumn {
                     items(shown, key = { it.versionId }) { v ->
                         val isRec = v == recommended
+                        var showLog by remember { mutableStateOf(false) }
+                        var log by remember { mutableStateOf<String?>(null) }
+                        LaunchedEffect(showLog) { if (showLog && log == null) log = runCatching { state.mods.provider(hit.provider).changelog(v) }.getOrNull() ?: tr("変更履歴はありません") }
                         ListItem(
+                            modifier = Modifier.clickable { showLog = !showLog },
                             overlineContent = if (isRec) ({ Text(tr("★ おすすめ"), color = MaterialTheme.colorScheme.primary, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }) else null,
                             headlineContent = { Text(v.name) },
                             supportingContent = {
@@ -183,10 +288,11 @@ private fun VersionsDialog(state: AppState, hit: ProjectHit, kind: ContentKind, 
                                 else TextButton(enabled = kind == ContentKind.MODPACK || target != null, onClick = install) { Text(tr("インストール")) }
                             },
                         )
+                        if (showLog) Text(log?.let(::cleanMarkdown) ?: "…", Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(tr("閉じる")) } },
-    )
+        }
+    }
 }

@@ -118,6 +118,7 @@ fun CreateInstanceDialog(state: AppState, onDismiss: () -> Unit) {
     val loaderVersions = remember { mutableStateListOf<String>() }
     var loaderVersion by remember { mutableStateOf<String?>(null) }
     var loadingLoaders by remember { mutableStateOf(false) }
+    var withApi by remember { mutableStateOf(true) }
 
     LaunchedEffect(mc, loader) {
         loaderVersions.clear(); loaderVersion = null
@@ -145,6 +146,11 @@ fun CreateInstanceDialog(state: AppState, onDismiss: () -> Unit) {
                 if (loader != LoaderType.VANILLA) {
                     if (!loadingLoaders && loaderVersions.isEmpty()) Text(tr("このバージョンに対応する {0} はありません", loader.displayName), color = MaterialTheme.colorScheme.error)
                     Dropdown(tr("{0} バージョン", loader.displayName), loaderVersions, loaderVersion, { it }, { loaderVersion = it }, Modifier.fillMaxWidth(), enabled = !loadingLoaders)
+                    state.apiProjectFor(loader)?.let { (_, title) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(withApi, { withApi = it }); Text(tr("{0} も入れる (ほとんどの Mod に必要)", title))
+                        }
+                    }
                 }
                 Spacer(Modifier.height(4.dp))
             }
@@ -152,7 +158,7 @@ fun CreateInstanceDialog(state: AppState, onDismiss: () -> Unit) {
         confirmButton = {
             TextButton(
                 enabled = mc != null && (loader == LoaderType.VANILLA || loaderVersion != null),
-                onClick = { state.createInstance(name.ifBlank { mc!! }, mc!!, loader, loaderVersion); onDismiss() },
+                onClick = { state.createInstance(name.ifBlank { mc!! }, mc!!, loader, loaderVersion, withApi && state.apiProjectFor(loader) != null); onDismiss() },
             ) { Text(tr("作成")) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(tr("キャンセル")) } },

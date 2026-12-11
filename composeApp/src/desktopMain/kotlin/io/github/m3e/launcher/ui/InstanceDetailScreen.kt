@@ -4,6 +4,7 @@ import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.graphics.toComposeImageBitmap
@@ -133,14 +134,21 @@ fun InstanceDetailScreen(state: AppState, id: String) {
 @Composable
 private fun ContentTab(state: AppState, inst: Instance, kind: ContentKind) {
     var refresh by remember { mutableIntStateOf(0) }
-    val items = remember(refresh, inst.id, kind) { state.mods.list(inst, kind) }
+    val busyKey = "mods:${inst.id}"
+    val all = remember(refresh, inst.id, kind, state.progress.containsKey(busyKey)) { state.mods.list(inst, kind) }
     val updates = remember { mutableStateListOf<UpdateInfo>() }
     var busy by remember { mutableStateOf<String?>(null) }
+    var query by remember { mutableStateOf("") }
+    var onlyDisabled by remember { mutableStateOf(false) }
+    var showUpdates by remember { mutableStateOf(false) }
+    var showSnapshots by remember { mutableStateOf(false) }
+    var showSets by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     fun run(label: String, block: suspend () -> Unit) {
         busy = label
         scope.launch { try { block() } catch (e: Exception) { state.notify(e.message ?: e.toString()) } finally { busy = null; refresh++ } }
     }
+    val items = all.filter { (query.isBlank() || query.lowercase() in (it.displayName + " " + it.file.name).lowercase()) && (!onlyDisabled || !it.enabled) }
     Column {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             FilledTonalButton(onClick = { state.discoverTarget = inst.id; state.destination = Destination.DISCOVER }) {
@@ -148,23 +156,29 @@ private fun ContentTab(state: AppState, inst: Instance, kind: ContentKind) {
             }
             if (kind == ContentKind.MOD) {
                 OutlinedButton(enabled = busy == null, onClick = {
-                    run(tr("更新を確認中")) { updates.clear(); updates.addAll(state.mods.checkUpdates(inst)); if (updates.isEmpty()) state.notify(tr("すべて最新です")) }
+                    run(tr("更新を確認中")) { updates.clear(); updates.addAll(state.mods.checkUpdates(inst)); if (updates.isEmpty()) state.notify(tr("すべて最新です")) else showUpdates = true }
                 }) { Icon(Icons.Outlined.SystemUpdateAlt, null); Spacer(Modifier.width(6.dp)); Text(tr("更新を確認")) }
                 OutlinedButton(enabled = busy == null, onClick = {
                     run(tr("識別中")) { val n = state.mods.identify(inst); state.notify(tr("{0} 件の Mod を識別しました", n)) }
                 }) { Icon(Icons.Outlined.Search, null); Spacer(Modifier.width(6.dp)); Text(tr("Mod を識別")) }
+                OutlinedButton(onClick = { showSnapshots = true }) { Text(tr("スナップショット")) }
+                OutlinedButton(onClick = { showSets = true }) { Text(tr("Mod セット")) }
             }
             OutlinedButton(onClick = { Platform.openFolder(File(state.storage.gameDir(inst), kind.folder)) }) { Text(tr("フォルダ")) }
-            Spacer(Modifier.weight(1f))
+        }
+        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(query, { query = it }, placeholder = { Text(tr("絞り込み")) }, singleLine = true, modifier = Modifier.weight(1f))
+            androidx.compose.material3.FilterChip(onlyDisabled, { onlyDisabled = !onlyDisabled }, label = { Text(tr("無効のみ")) })
+            TextButton(onClick = { state.mods.setEnabledAll(inst, items, true); refresh++ }) { Text(tr("すべて有効")) }
+            TextButton(onClick = { state.mods.setEnabledAll(inst, items, false); refresh++ }) { Text(tr("すべて無効")) }
             Text(tr("{0} 件", items.size), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         busy?.let { ProgressPanel(io.github.m3e.launcher.core.Progress(it), Modifier.padding(top = 8.dp)) }
+        ProgressPanel(state.progress[busyKey], Modifier.padding(top = 8.dp))
         if (updates.isNotEmpty()) Card(Modifier.padding(top = 12.dp).fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(tr("{0} 件の更新があります", updates.size), Modifier.weight(1f))
-                FilledTonalButton(onClick = {
-                    run(tr("更新中")) { for (u in updates.toList()) { state.mods.applyUpdate(inst, u); updates.remove(u) }; state.notify(tr("更新しました")) }
-                }) { Text(tr("すべて更新")) }
+                FilledTonalButton(onClick = { showUpdates = true }) { Text(tr("選んで更新")) }
             }
         }
         LazyColumn(Modifier.padding(top = 8.dp)) {
@@ -174,6 +188,105 @@ private fun ContentTab(state: AppState, inst: Instance, kind: ContentKind) {
             }
         }
     }
+    if (showUpdates) UpdatesDialog(state, updates.toList(), onDismiss = { showUpdates = false }) { chosen ->
+        showUpdates = false
+        state.updateMods(inst, chosen) { updates.removeAll(chosen) }
+    }
+    if (showSnapshots) SnapshotsDialog(state, inst) { showSnapshots = false }
+    if (showSets) ModSetsDialog(state, inst) { showSets = false }
+}
+
+@Composable
+private fun UpdatesDialog(state: AppState, updates: List<UpdateInfo>, onDismiss: () -> Unit, onApply: (List<UpdateInfo>) -> Unit) {
+    val chosen = remember { mutableStateListOf<UpdateInfo>().apply { addAll(updates) } }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("Mod の更新")) },
+        text = {
+            LazyColumn(Modifier.width(620.dp).heightIn(max = 520.dp)) {
+                items(updates, key = { it.content.file.name }) { u ->
+                    var open by remember { mutableStateOf(false) }
+                    var log by remember { mutableStateOf<String?>(null) }
+                    LaunchedEffect(open) { if (open && log == null) log = runCatching { state.mods.provider(u.latest.provider).changelog(u.latest) }.getOrNull() ?: tr("変更履歴はありません") }
+                    ListItem(
+                        headlineContent = { Text(u.content.displayName) },
+                        supportingContent = { Text("${u.content.meta?.versionName ?: "?"} → ${u.latest.name}") },
+                        leadingContent = { androidx.compose.material3.Checkbox(u in chosen, { if (it) chosen += u else chosen -= u }) },
+                        trailingContent = { TextButton(onClick = { open = !open }) { Text(if (open) tr("閉じる") else tr("変更履歴")) } },
+                    )
+                    if (open) Text(log?.let(::cleanMarkdown) ?: "…", Modifier.padding(start = 56.dp, end = 16.dp, bottom = 8.dp).heightIn(max = 200.dp),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        },
+        confirmButton = { TextButton(enabled = chosen.isNotEmpty(), onClick = { onApply(chosen.toList()) }) { Text(tr("{0} 件を更新", chosen.size)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("キャンセル")) } },
+    )
+}
+
+@Composable
+private fun SnapshotsDialog(state: AppState, inst: Instance, onDismiss: () -> Unit) {
+    var refresh by remember { mutableIntStateOf(0) }
+    val snaps = remember(refresh) { state.mods.snapshots(inst) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("Mod のスナップショット")) },
+        text = {
+            Column(Modifier.width(520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(tr("更新や移行の前に自動で保存されます。問題が起きたら前の状態に戻せます。"), style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = { state.mods.snapshot(inst, "manual"); refresh++ }) { Text(tr("今の状態を保存")) }
+                if (snaps.isEmpty()) Text(tr("スナップショットはありません"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                    items(snaps, key = { it.name }) { f ->
+                        ListItem(
+                            headlineContent = { Text(f.nameWithoutExtension) },
+                            supportingContent = { Text(formatBytes(f.length())) },
+                            trailingContent = {
+                                Row {
+                                    TextButton(onClick = { state.rollbackMods(inst, f); onDismiss() }) { Text(tr("この状態に戻す")) }
+                                    IconButton(onClick = { f.delete(); refresh++ }) { Icon(Icons.Outlined.Delete, tr("削除")) }
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(tr("閉じる")) } },
+    )
+}
+
+@Composable
+private fun ModSetsDialog(state: AppState, inst: Instance, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("Mod セット")) },
+        text = {
+            Column(Modifier.width(520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(tr("よく使う Mod の組み合わせを保存し、別のインスタンスにまとめて入れられます (そのバージョンに合う版を自動で選びます)。"), style = MaterialTheme.typography.bodySmall)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(name, { name = it }, placeholder = { Text(inst.name) }, singleLine = true, modifier = Modifier.weight(1f))
+                    FilledTonalButton(onClick = { state.saveModSet(inst, name) }) { Text(tr("この Mod 構成を保存")) }
+                }
+                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                    items(state.settings.modSets, key = { it.name }) { set ->
+                        ListItem(
+                            headlineContent = { Text(set.name) },
+                            supportingContent = { Text(set.projects.joinToString(", ") { it.title }, maxLines = 2) },
+                            trailingContent = {
+                                Row {
+                                    TextButton(onClick = { state.applyModSet(inst, set); onDismiss() }) { Text(tr("適用")) }
+                                    IconButton(onClick = { state.deleteModSet(set) }) { Icon(Icons.Outlined.Delete, tr("削除")) }
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(tr("閉じる")) } },
+    )
 }
 
 @Composable
@@ -311,8 +424,11 @@ private fun InstanceSettingsTab(state: AppState, inst: Instance) {
         OutlinedTextField(name, { name = it }, label = { Text(tr("名前")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(group, { group = it }, label = { Text(tr("グループ")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Dropdown(tr("Minecraft バージョン"), state.manifest?.versions.orEmpty().map { it.id }, mc, { it }, { mc = it }, Modifier.fillMaxWidth())
-        if (mc != inst.mcVersion && inst.loader != io.github.m3e.launcher.model.LoaderType.VANILLA)
-            Text(tr("保存後、Mod タブの「更新を確認」で新しいバージョン向けの Mod に切り替えられます。対応版がない Mod は無効化してください。"), color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall)
+        if (mc != inst.mcVersion && inst.loader != io.github.m3e.launcher.model.LoaderType.VANILLA) {
+            Text(tr("Mod ごと移行すると、対応版がある Mod は更新し、ない Mod は無効にします (前の状態はスナップショットに保存)。"), color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall)
+            FilledTonalButton(onClick = { state.planUpgrade(inst, mc) }) { Text(tr("Mod ごと {0} に移行", mc)) }
+            ProgressPanel(state.progress["mods:${inst.id}"])
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(tr("メモリ: {0} MB", memory.toInt()), style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
             TextButton(onClick = { memory = recommended.toFloat() }) { Text(tr("おすすめ: {0} MB", recommended)) }
@@ -342,6 +458,29 @@ private fun InstanceSettingsTab(state: AppState, inst: Instance) {
             state.notify(tr("保存しました"))
         }) { Text(tr("保存")) }
     }
+}
+
+@Composable
+fun UpgradeDialog(state: AppState) {
+    val (inst, mc, plan) = state.upgradePlan ?: return
+    AlertDialog(
+        onDismissRequest = { state.upgradePlan = null },
+        title = { Text(tr("「{0}」を {1} に移行", inst.name, mc)) },
+        text = {
+            LazyColumn(Modifier.width(560.dp).heightIn(max = 480.dp)) {
+                item { Text(tr("更新できる Mod: {0} 件", plan.updates.size), style = MaterialTheme.typography.titleSmall) }
+                items(plan.updates, key = { "u" + it.content.file.name }) { Text("  ✓ ${it.content.displayName} → ${it.latest.name}", style = MaterialTheme.typography.bodySmall) }
+                item { Text(tr("対応版がなく無効にする Mod: {0} 件", plan.unavailable.size), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error) }
+                items(plan.unavailable, key = { "x" + it.file.name }) { Text("  ✗ ${it.displayName}", style = MaterialTheme.typography.bodySmall) }
+                if (plan.unknown.isNotEmpty()) {
+                    item { Text(tr("出所不明でそのままにする Mod: {0} 件 (「Mod を識別」で調べられます)", plan.unknown.size), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall) }
+                    items(plan.unknown, key = { "?" + it.file.name }) { Text("  ? ${it.displayName}", style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { state.applyUpgrade() }) { Text(tr("移行する")) } },
+        dismissButton = { TextButton(onClick = { state.upgradePlan = null }) { Text(tr("キャンセル")) } },
+    )
 }
 
 @Composable

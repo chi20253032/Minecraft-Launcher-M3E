@@ -104,6 +104,7 @@ fun App(state: AppState) {
                 DownloadQueue(state, Modifier.align(Alignment.BottomEnd).padding(24.dp))
                 OfflineChip(state, Modifier.align(Alignment.TopEnd).padding(20.dp))
                 if (state.paletteOpen) CommandPalette(state)
+                UpgradeDialog(state)
                 if (state.showOnboarding) OnboardingDialog(state)
             }
         }
@@ -136,7 +137,7 @@ private fun ErrorDialogs(state: AppState) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { state.crashDialog = null },
             icon = { Icon(androidx.compose.material.icons.Icons.Rounded.BugReport, null) },
-            title = { Text(tr("「{0}」がクラッシュしました", inst.name)) },
+            title = { Text(if (state.precheckTitle) tr("「{0}」に足りない Mod があります", inst.name) else tr("「{0}」がクラッシュしました", inst.name)) },
             text = {
                 androidx.compose.foundation.layout.Column(Modifier.heightIn(max = 400.dp).androidx_verticalScroll(), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
                     found.forEach { d ->
@@ -163,6 +164,7 @@ private fun fixLabel(f: io.github.m3e.launcher.core.CrashFix) = when (f) {
     io.github.m3e.launcher.core.CrashFix.UseRecommendedJava -> tr("Java を自動に戻す")
     io.github.m3e.launcher.core.CrashFix.OpenModsFolder -> tr("mods フォルダを開く")
     io.github.m3e.launcher.core.CrashFix.Repair -> tr("ファイルを修復")
+    io.github.m3e.launcher.core.CrashFix.LaunchAnyway -> tr("このまま起動")
 }
 
 @Composable
