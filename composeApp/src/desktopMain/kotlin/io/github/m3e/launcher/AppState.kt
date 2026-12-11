@@ -81,6 +81,9 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
     val updater = io.github.m3e.launcher.core.Updater(http, downloader, storage.cache)
     var appUpdate by mutableStateOf<io.github.m3e.launcher.core.AppUpdate?>(null); private set
 
+    /** Microsoft sign-in (and therefore playing) needs an approved Azure client ID. */
+    val loginAvailable: Boolean get() = settings.msaClientId.isNotBlank()
+
     val selectedAccount: Account? get() = accounts.firstOrNull { it.uuid == settings.selectedAccount } ?: accounts.firstOrNull()
 
     init {

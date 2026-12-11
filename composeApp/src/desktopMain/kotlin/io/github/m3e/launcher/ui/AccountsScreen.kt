@@ -46,16 +46,11 @@ import io.github.m3e.launcher.core.Platform
 fun AccountsScreen(state: AppState) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ScreenTitle(tr("アカウント"), tr("Microsoft アカウントで公式にログインします")) {
-            Button(onClick = state::startLogin, enabled = state.deviceCode == null && !state.progress.containsKey("login"), shapes = ButtonDefaults.shapes()) {
+            Button(onClick = state::startLogin, enabled = state.loginAvailable && state.deviceCode == null && !state.progress.containsKey("login"), shapes = ButtonDefaults.shapes()) {
                 Icon(Icons.Outlined.Login, null); Spacer(Modifier.width(8.dp)); Text(tr("Microsoft でログイン"))
             }
         }
-        if (state.settings.msaClientId.isBlank()) Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer), shape = MaterialTheme.shapes.large) {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("Azure アプリのクライアント ID が未設定です。Minecraft API の利用が承認されたクライアント ID を設定してください。"), Modifier.weight(1f))
-                TextButton(onClick = { state.destination = Destination.SETTINGS }) { Text(tr("設定を開く")) }
-            }
-        }
+        if (!state.loginAvailable) LoginUnavailableCard(state)
         state.accounts.forEach { a ->
             val selected = state.selectedAccount?.uuid == a.uuid
             Card(
@@ -75,7 +70,7 @@ fun AccountsScreen(state: AppState) {
                 }
             }
         }
-        if (state.accounts.isEmpty()) Text(tr("ログインしているアカウントはありません"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (state.accounts.isEmpty() && state.loginAvailable) Text(tr("ログインしているアカウントはありません"), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 
     state.deviceCode?.let { code ->

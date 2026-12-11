@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -104,7 +105,9 @@ fun HomeScreen(state: AppState) {
                 }
             }
         }
-        if (account == null) {
+        if (!state.loginAvailable) {
+            LoginUnavailableCard(state)
+        } else if (account == null) {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer), shape = MaterialTheme.shapes.large) {
                 Row(Modifier.padding(20.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(tr("プレイするには Minecraft を所有している Microsoft アカウントでログインしてください"), Modifier.weight(1f))
@@ -119,28 +122,52 @@ fun HomeScreen(state: AppState) {
 fun PlayButton(state: AppState, inst: Instance, large: Boolean) {
     val isRunning = state.running.containsKey(inst.id)
     val busy = state.progress.containsKey(inst.id)
+    // Without a client ID nobody can sign in, so the main action becomes "install".
+    val installMode = !state.loginAvailable && !isRunning
+    val installed = inst.installedVersionId != null
+    val icon = when { isRunning -> Icons.Filled.Stop; installMode -> Icons.Outlined.Download; else -> Icons.Filled.PlayArrow }
+    val label = when {
+        isRunning -> tr("終了")
+        busy -> if (large) tr("準備中…") else tr("準備中")
+        installMode -> if (installed) tr("インストール済み") else tr("インストール")
+        else -> tr("プレイ")
+    }
+    val onClick = { if (isRunning) state.kill(inst) else if (installMode) state.installOnly(inst) else state.play(inst) }
+    val enabled = !busy && !(installMode && installed)
     if (large) {
         Button(
-            onClick = { if (isRunning) state.kill(inst) else state.play(inst) },
-            enabled = !busy,
+            onClick = onClick,
+            enabled = enabled,
             shapes = ButtonDefaults.shapes(),
             modifier = Modifier.height(64.dp),
             contentPadding = ButtonDefaults.contentPaddingFor(64.dp),
         ) {
-            Icon(if (isRunning) Icons.Filled.Stop else Icons.Filled.PlayArrow, null, Modifier.size(28.dp))
+            Icon(icon, null, Modifier.size(28.dp))
             Spacer(Modifier.width(12.dp))
-            Text(if (isRunning) tr("終了") else if (busy) tr("準備中…") else tr("プレイ"), style = MaterialTheme.typography.titleLarge)
+            Text(label, style = MaterialTheme.typography.titleLarge)
         }
     } else {
-        FilledTonalButton(
-            onClick = { if (isRunning) state.kill(inst) else state.play(inst) },
-            enabled = !busy,
-            shapes = ButtonDefaults.shapes(),
-        ) {
-            Icon(if (isRunning) Icons.Filled.Stop else Icons.Filled.PlayArrow, null)
+        FilledTonalButton(onClick = onClick, enabled = enabled, shapes = ButtonDefaults.shapes()) {
+            Icon(icon, null)
             Spacer(Modifier.width(6.dp))
-            Text(if (isRunning) tr("終了") else if (busy) tr("準備中") else tr("プレイ"))
+            Text(label)
         }
     }
 }
 
+/** Shown while no Azure client ID is configured: explains what works and what sign-in needs. */
+@Composable
+fun LoginUnavailableCard(state: AppState) {
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest), shape = MaterialTheme.shapes.large) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr("ゲームの起動は現在使えません"), style = MaterialTheme.typography.titleMedium)
+            Text(tr("Microsoft ログインには、Mojang に承認された Azure アプリのクライアント ID が必要です。クライアント ID を設定するとプレイできるようになります。"),
+                style = MaterialTheme.typography.bodyMedium)
+            Text(tr("今使える機能: インスタンスの作成、Mod・Modpack の導入と更新、他のランチャーからの引き継ぎ、ゲームのインストール"),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = { state.destination = Destination.SETTINGS }) { Text(tr("クライアント ID を設定")) }
+            }
+        }
+    }
+}
