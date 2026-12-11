@@ -11,6 +11,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
+import io.ktor.http.formUrlEncode
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -25,8 +26,10 @@ class AuthTest {
         val engine = MockEngine { req ->
             onRequest(req)
             when (req.url.toString()) {
+                "https://login.live.com/oauth20_connect.srf",
                 "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode" ->
                     respond("""{"device_code":"dc","user_code":"ABCD-EFGH","verification_uri":"https://microsoft.com/link","expires_in":900,"interval":0}""", headers = json)
+                "https://login.live.com/oauth20_token.srf",
                 "https://login.microsoftonline.com/consumers/oauth2/v2.0/token" ->
                     if (polls++ < pendingPolls) respond("""{"error":"authorization_pending"}""", HttpStatusCode.BadRequest, json)
                     else respond("""{"access_token":"ms","refresh_token":"rt"}""", headers = json)
@@ -60,6 +63,23 @@ class AuthTest {
         assertEquals("mc", acc.accessToken)
         assertEquals("rt", acc.refreshToken)
         assertTrue("XBL3.0 x=uhs1;xsts" in identity)
+    }
+
+    @Test fun compatibilityLogin() = runTest {
+        val forms = mutableListOf<String>()
+        var xbl = ""
+        val http = client(owned = true) { req ->
+            val body = req.body
+            if (body is io.ktor.http.content.TextContent) { if (req.url.host == "user.auth.xboxlive.com") xbl = body.text }
+            else if (body is io.ktor.client.request.forms.FormDataContent) forms += req.url.toString() + "?" + body.formData.formUrlEncode()
+        }
+        val auth = MicrosoftAuth(http, "", io.github.m3e.launcher.api.AuthMethod.COMPAT)
+        val acc = auth.completeDeviceCode(auth.requestDeviceCode().copy(interval = 0))
+        assertEquals("COMPAT", acc.authMethod)
+        assertTrue(forms.first().startsWith("https://login.live.com/oauth20_connect.srf?"), forms.toString())
+        assertTrue("client_id=00000000441cc96b" in forms.first())
+        assertTrue("response_type=device_code" in forms.first())
+        assertTrue(Regex("\"RpsTicket\":\\s*\"t=ms\"").containsMatchIn(xbl), xbl)
     }
 
     @Test fun refusesWithoutOwnership() = runTest {

@@ -63,15 +63,34 @@ data class McProfile(val id: String, val name: String, val skins: List<Skin> = e
  *
  * [clientId] must be an Azure (Entra ID) application that Mojang has approved for the Minecraft API.
  */
-class MicrosoftAuth(private val http: HttpClient, private val clientId: String) {
-    private val authority = "https://login.microsoftonline.com/consumers/oauth2/v2.0"
-    private val scope = "XboxLive.signin offline_access"
+/** How the Microsoft account token is obtained. */
+enum class AuthMethod {
+    /** Your own Azure app (approved by Mojang): the officially supported route. */
+    AZURE,
+    /**
+     * Compatibility login that reuses the client ID of Minecraft for Nintendo Switch on the legacy
+     * login.live.com endpoint. Used by several well-known launchers, but not approved for third-party
+     * launchers: Microsoft may block it at any time. Opt-in only.
+     */
+    COMPAT,
+}
+
+class MicrosoftAuth(private val http: HttpClient, clientId: String, private val method: AuthMethod = AuthMethod.AZURE) {
+    private val clientId = if (method == AuthMethod.COMPAT) COMPAT_CLIENT_ID else clientId
+    private val deviceCodeUrl = if (method == AuthMethod.COMPAT) "https://login.live.com/oauth20_connect.srf"
+        else "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode"
+    private val tokenUrl = if (method == AuthMethod.COMPAT) "https://login.live.com/oauth20_token.srf"
+        else "https://login.microsoftonline.com/consumers/oauth2/v2.0/token"
+    private val scope = if (method == AuthMethod.COMPAT) "service::user.auth.xboxlive.com::MBI_SSL" else "XboxLive.signin offline_access"
+    /** Azure (v2) tokens are passed as "d=", legacy MBI_SSL tokens as "t=". */
+    private val rpsPrefix = if (method == AuthMethod.COMPAT) "t=" else "d="
 
     suspend fun requestDeviceCode(): DeviceCode {
         requireClientId()
-        val res = http.submitForm("$authority/devicecode", parameters {
+        val res = http.submitForm(deviceCodeUrl, parameters {
             append("client_id", clientId)
             append("scope", scope)
+            if (method == AuthMethod.COMPAT) append("response_type", "device_code")
         })
         if (!res.status.isSuccess()) throw ApiException(tr("デバイスコードの取得に失敗しました: {0}", res.status), res.status.value)
         return res.body()
@@ -83,7 +102,7 @@ class MicrosoftAuth(private val http: HttpClient, private val clientId: String) 
         val deadline = currentMillis() + code.expiresIn * 1000L
         while (currentMillis() < deadline) {
             delay(interval)
-            val token: MsToken = http.submitForm("$authority/token", parameters {
+            val token: MsToken = http.submitForm(tokenUrl, parameters {
                 append("grant_type", "urn:ietf:params:oauth:grant-type:device_code")
                 append("client_id", clientId)
                 append("device_code", code.deviceCode)
@@ -104,7 +123,7 @@ class MicrosoftAuth(private val http: HttpClient, private val clientId: String) 
     suspend fun ensureFresh(account: Account): Account {
         if (account.accessToken.isNotEmpty() && account.accessTokenExpiresAt - currentMillis() > 5 * 60_000) return account
         requireClientId()
-        val token: MsToken = http.submitForm("$authority/token", parameters {
+        val token: MsToken = http.submitForm(tokenUrl, parameters {
             append("grant_type", "refresh_token")
             append("client_id", clientId)
             append("refresh_token", account.refreshToken)
@@ -122,7 +141,7 @@ class MicrosoftAuth(private val http: HttpClient, private val clientId: String) 
                 putJsonObject("Properties") {
                     put("AuthMethod", "RPS")
                     put("SiteName", "user.auth.xboxlive.com")
-                    put("RpsTicket", "d=$msAccess")
+                    put("RpsTicket", rpsPrefix + msAccess)
                 }
                 put("RelyingParty", "http://auth.xboxlive.com")
                 put("TokenType", "JWT")
@@ -171,6 +190,7 @@ class MicrosoftAuth(private val http: HttpClient, private val clientId: String) 
         if (profRes.status.value == 404) throw ApiException(tr("Minecraft のプロフィールがありません。公式サイトでプレイヤー名を作成してください"))
         val profile = profRes.body<McProfile>()
         return Account(
+            authMethod = method.name,
             uuid = profile.id,
             name = profile.name,
             refreshToken = refresh,
@@ -185,6 +205,9 @@ class MicrosoftAuth(private val http: HttpClient, private val clientId: String) 
     }
 
     companion object {
+        /** Client ID of Minecraft for Nintendo Switch (see [AuthMethod.COMPAT]). */
+        const val COMPAT_CLIENT_ID = "00000000441cc96b"
+
         fun xstsErrorMessage(code: Long?): String = when (code) {
             2148916233 -> tr("このMicrosoftアカウントには Xbox アカウントがありません。xbox.com でプロフィールを作成してください")
             2148916235 -> tr("お住まいの地域では Xbox Live を利用できません")

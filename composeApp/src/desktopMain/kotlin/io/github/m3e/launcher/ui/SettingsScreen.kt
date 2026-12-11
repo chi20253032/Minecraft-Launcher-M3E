@@ -42,6 +42,7 @@ private val seeds = listOf(0xFF3F7D3A, 0xFF6750A4, 0xFF006A6A, 0xFFB3261E, 0xFF8
 fun SettingsScreen(state: AppState) {
     val s = state.settings
     var memory by remember { mutableStateOf(s.defaultMemoryMb.toFloat()) }
+    var compatConsent by remember { mutableStateOf(false) }
     Column(Modifier.width(640.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         ScreenTitle(tr("設定"))
 
@@ -77,6 +78,11 @@ fun SettingsScreen(state: AppState) {
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(s.msaClientId, { v -> state.updateSettings { it.copy(msaClientId = v.trim()) } }, Modifier.fillMaxWidth(),
             label = { Text(tr("Azure アプリ (クライアント) ID")) }, singleLine = true)
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            androidx.compose.material3.Switch(s.compatLoginAccepted, { v -> if (v) compatConsent = true else state.setCompatLogin(false) })
+            Text(tr("互換ログイン (クライアント ID が未設定のときに使用)"), Modifier.padding(start = 12.dp))
+        }
+        if (compatConsent) CompatLoginConsentDialog(onAccept = { state.setCompatLogin(true); compatConsent = false }, onDismiss = { compatConsent = false })
         Text(tr("CurseForge の検索・ダウンロードには console.curseforge.com で発行した API キーが必要です。"),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(s.curseForgeApiKey, { v -> state.updateSettings { it.copy(curseForgeApiKey = v.trim()) } }, Modifier.fillMaxWidth(),

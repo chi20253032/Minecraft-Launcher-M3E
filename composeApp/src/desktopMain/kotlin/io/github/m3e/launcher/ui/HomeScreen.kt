@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -27,6 +28,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -104,7 +109,9 @@ fun HomeScreen(state: AppState) {
                 }
             }
         }
-        if (account == null) {
+        if (!state.loginAvailable) {
+            LoginUnavailableCard(state)
+        } else if (account == null) {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer), shape = MaterialTheme.shapes.large) {
                 Row(Modifier.padding(20.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(tr("プレイするには Minecraft を所有している Microsoft アカウントでログインしてください"), Modifier.weight(1f))
@@ -119,28 +126,76 @@ fun HomeScreen(state: AppState) {
 fun PlayButton(state: AppState, inst: Instance, large: Boolean) {
     val isRunning = state.running.containsKey(inst.id)
     val busy = state.progress.containsKey(inst.id)
+    // Without a client ID nobody can sign in, so the main action becomes "install".
+    val installMode = !state.loginAvailable && !isRunning
+    val installed = inst.installedVersionId != null
+    val icon = when { isRunning -> Icons.Filled.Stop; installMode -> Icons.Outlined.Download; else -> Icons.Filled.PlayArrow }
+    val label = when {
+        isRunning -> tr("終了")
+        busy -> if (large) tr("準備中…") else tr("準備中")
+        installMode -> if (installed) tr("インストール済み") else tr("インストール")
+        else -> tr("プレイ")
+    }
+    val onClick = { if (isRunning) state.kill(inst) else if (installMode) state.installOnly(inst) else state.play(inst) }
+    val enabled = !busy && !(installMode && installed)
     if (large) {
         Button(
-            onClick = { if (isRunning) state.kill(inst) else state.play(inst) },
-            enabled = !busy,
+            onClick = onClick,
+            enabled = enabled,
             shapes = ButtonDefaults.shapes(),
             modifier = Modifier.height(64.dp),
             contentPadding = ButtonDefaults.contentPaddingFor(64.dp),
         ) {
-            Icon(if (isRunning) Icons.Filled.Stop else Icons.Filled.PlayArrow, null, Modifier.size(28.dp))
+            Icon(icon, null, Modifier.size(28.dp))
             Spacer(Modifier.width(12.dp))
-            Text(if (isRunning) tr("終了") else if (busy) tr("準備中…") else tr("プレイ"), style = MaterialTheme.typography.titleLarge)
+            Text(label, style = MaterialTheme.typography.titleLarge)
         }
     } else {
-        FilledTonalButton(
-            onClick = { if (isRunning) state.kill(inst) else state.play(inst) },
-            enabled = !busy,
-            shapes = ButtonDefaults.shapes(),
-        ) {
-            Icon(if (isRunning) Icons.Filled.Stop else Icons.Filled.PlayArrow, null)
+        FilledTonalButton(onClick = onClick, enabled = enabled, shapes = ButtonDefaults.shapes()) {
+            Icon(icon, null)
             Spacer(Modifier.width(6.dp))
-            Text(if (isRunning) tr("終了") else if (busy) tr("準備中") else tr("プレイ"))
+            Text(label)
         }
     }
 }
 
+/** Shown while sign-in is unavailable: explains what works and offers the two ways to enable sign-in. */
+@Composable
+fun LoginUnavailableCard(state: AppState) {
+    var consent by remember { mutableStateOf(false) }
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest), shape = MaterialTheme.shapes.large) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr("ゲームの起動は現在使えません"), style = MaterialTheme.typography.titleMedium)
+            Text(tr("Microsoft ログインには、Mojang に承認された Azure アプリのクライアント ID が必要です。クライアント ID を設定するとプレイできるようになります。"),
+                style = MaterialTheme.typography.bodyMedium)
+            Text(tr("今使える機能: インスタンスの作成、Mod・Modpack の導入と更新、他のランチャーからの引き継ぎ、ゲームのインストール"),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = { state.destination = Destination.SETTINGS }) { Text(tr("クライアント ID を設定")) }
+                androidx.compose.material3.OutlinedButton(onClick = { consent = true }) { Text(tr("互換ログインを使う")) }
+            }
+        }
+    }
+    if (consent) CompatLoginConsentDialog(onAccept = { state.setCompatLogin(true); consent = false }, onDismiss = { consent = false })
+}
+
+@Composable
+fun CompatLoginConsentDialog(onAccept: () -> Unit, onDismiss: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("互換ログインについて")) },
+        text = {
+            Column(Modifier.width(520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(tr("互換ログインは、Minecraft for Nintendo Switch のクライアント ID を使ってログインします。いくつかの有名なランチャーも使っている方法ですが、Microsoft がサードパーティのランチャー向けに許可したものではありません。"))
+                Text(tr("・サインイン画面やメールに「Minecraft for Nintendo Switch」と表示されます"))
+                Text(tr("・Microsoft が仕様を変えると、予告なく使えなくなることがあります"))
+                Text(tr("・Microsoft のサービス規約に反する可能性があり、自己責任での利用になります"))
+                Text(tr("・ゲームの所有確認は通常どおり行います。ログイン情報はこのパソコンの中だけに保存します"))
+                Text(tr("Azure アプリのクライアント ID を設定すると、そちらが優先されます。設定画面からいつでも無効にできます。"),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onAccept) { Text(tr("理解して使う")) } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text(tr("キャンセル")) } },
+    )
+}
