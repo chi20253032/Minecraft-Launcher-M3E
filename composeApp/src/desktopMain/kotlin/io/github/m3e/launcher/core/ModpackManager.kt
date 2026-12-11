@@ -72,7 +72,7 @@ class ModpackManager(
         }
         downloader.downloadAll(tr("Modpack のファイル"), tasks, onProgress = onProgress)
         val overrides = extractOverrides(z, listOf("overrides/", "client-overrides/"), gameDir, keepUserFiles = into != null)
-        return ModpackImport(inst, emptyList(), tasks.map { it.target.relativeTo(gameDir).invariantSeparatorsPath } + overrides)
+        return ModpackImport(inst, emptyList(), tasks.map { it.target.relativeTo(gameDir.canonicalFile).invariantSeparatorsPath } + overrides)
     }
 
     private suspend fun importCurseForge(z: ZipFile, nameOverride: String?, into: Instance?, onProgress: (Progress) -> Unit): ModpackImport {
