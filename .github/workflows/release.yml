@@ -37,7 +37,7 @@ jobs:
           echo "Data is stored in the data folder next to this file." > "$(ls)/portable.txt"
           if [ "$RUNNER_OS" = "Windows" ]; then 7z a -tzip ../../../../../../M3ELauncher-${APP_VERSION}-portable-windows.zip . > /dev/null
           else zip -qry ../../../../../../M3ELauncher-${APP_VERSION}-portable-$(echo "$RUNNER_OS" | tr A-Z a-z).zip .; fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: installer-${{ matrix.os }}
           path: |
