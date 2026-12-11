@@ -6,7 +6,7 @@ materialIcons = "1.7.3"
 ktor = "3.3.1"
 coroutines = "1.10.2"
 serialization = "1.9.0"
-sqlite = "3.50.3.0"
+sqlite = "3.54.1.0"
 detekt = "1.23.8"
 
 [libraries]
