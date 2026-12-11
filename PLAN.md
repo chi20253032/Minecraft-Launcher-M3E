@@ -121,3 +121,17 @@ Kotlin Multiplatform + Compose Multiplatform で作る、Material 3 Expressive (
 - Modrinth API は User-Agent に連絡先付きのアプリ名を設定する必要あり
 - Forge インストーラの仕様変更リスク → バージョンごとの統合テスト
 - Mojang/Microsoft の EULA・ブランドガイドラインを順守 (名前やロゴの扱い)
+
+## 8. 実装状況 (v1.0.0)
+
+M0〜M8 の機能を一通り実装済み。計画から変えた点:
+
+| 計画 | 実装 | 理由 |
+|---|---|---|
+| 機能ごとの Gradle マルチモジュール | `composeApp` の 1 モジュールをパッケージで分割 (`api` / `core` / `ui`) | 現状はデスクトップのみが対象のため。モバイル対応時に分割する |
+| Koin / SQLDelight | 手書きの依存関係の組み立て (`AppState`) と JSON ファイル | 依存を減らすため。データ量が少ない |
+| OS キーストアに refresh token を保存 | キーチェーン / Secret Service / DPAPI (使えなければ所有者のみのファイル) | v1.0 で対応 |
+| Compose Resources で i18n | 日本語をキーにした `tr()` と英語テーブル (言語はその場で切り替え) | v1.0 で対応 |
+| アプリの自動アップデート | GitHub Releases を確認し、OS ごとのインストーラを実行 | v1.0 で対応 |
+
+未検証: 実際の Microsoft ログイン、Mojang・Modrinth・CurseForge・Forge のサーバーを使った通しの動作 (開発環境のネットワーク制限のため)。認証の流れはモックサーバー、Modpack・引き継ぎはテスト用のファイルで検証済み。
