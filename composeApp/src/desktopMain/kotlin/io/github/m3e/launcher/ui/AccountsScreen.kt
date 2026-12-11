@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -71,6 +73,7 @@ fun AccountsScreen(state: AppState) {
             }
         }
         if (state.accounts.isEmpty() && state.loginAvailable) Text(tr("ログインしているアカウントはありません"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        state.selectedAccount?.let { SkinSection(state, it) }
     }
 
     state.deviceCode?.let { code ->
@@ -100,5 +103,39 @@ fun AccountsScreen(state: AppState) {
             },
             confirmButton = { TextButton(onClick = state::cancelLogin) { Text(tr("キャンセル")) } },
         )
+    }
+}
+
+@Composable
+private fun SkinSection(state: AppState, a: io.github.m3e.launcher.model.Account) {
+    androidx.compose.runtime.LaunchedEffect(a.uuid) { if (state.profiles[a.uuid] == null) state.loadProfile(a) }
+    val profile = state.profiles[a.uuid]
+    val skin = rememberRemoteImage(state.http, profile?.activeSkin?.url ?: a.skinUrl)
+    val cape = rememberRemoteImage(state.http, profile?.activeCape?.url)
+    val slimNow = profile?.activeSkin?.variant.equals("SLIM", ignoreCase = true)
+    var slim by androidx.compose.runtime.remember(slimNow) { androidx.compose.runtime.mutableStateOf(slimNow) }
+    Text(tr("スキンとマント"), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 12.dp))
+    Card(shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        Row(Modifier.padding(20.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) { SkinPreview(skin, cape, slimNow, back = false); Text(tr("前"), style = MaterialTheme.typography.labelSmall) }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) { SkinPreview(skin, cape, slimNow, back = true); Text(tr("後ろ"), style = MaterialTheme.typography.labelSmall) }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(tr("腕の太さ"), style = MaterialTheme.typography.labelLarge)
+                ConnectedChoice(listOf(false, true), slim, { if (it) tr("細い (Alex)") else tr("標準 (Steve)") }, { slim = it })
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = { pickFile(tr("スキン画像 (64×64 PNG) を選択"), listOf("png"))?.let { state.uploadSkin(a, it, slim) } }) { Text(tr("スキンをアップロード")) }
+                    TextButton(onClick = { state.resetSkin(a) }) { Text(tr("初期スキンに戻す")) }
+                }
+                ProgressPanel(state.progress["profile"])
+                Text(tr("マント"), style = MaterialTheme.typography.labelLarge)
+                val capes = profile?.capes.orEmpty()
+                if (capes.isEmpty()) Text(tr("持っているマントはありません"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.FilterChip(profile?.activeCape == null, { state.setCape(a, null) }, label = { Text(tr("なし")) })
+                    capes.forEach { c -> androidx.compose.material3.FilterChip(c.state == "ACTIVE", { state.setCape(a, c.id) }, label = { Text(c.alias.ifBlank { c.id.take(8) }) }) }
+                }
+                Text(tr("プレビューは平面表示です。変更はゲームとサーバーに数分で反映されます。"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
 }

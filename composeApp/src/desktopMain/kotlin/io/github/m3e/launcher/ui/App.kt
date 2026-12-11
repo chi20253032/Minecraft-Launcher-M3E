@@ -2,6 +2,7 @@ package io.github.m3e.launcher.ui
 
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Check
 import io.github.m3e.launcher.i18n.tr
 
 import androidx.compose.animation.AnimatedContent
@@ -10,6 +11,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -61,7 +65,7 @@ fun App(state: AppState) {
             Box(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxSize()) {
                     WideNavigationRail(
-                        header = { SkinFace(state.http, state.selectedAccount?.skinUrl, state.selectedAccount?.name ?: "?", 44.dp) },
+                        header = { AccountSwitcher(state) },
                     ) {
                         navItems.forEach { item ->
                             WideNavigationRailItem(
@@ -184,4 +188,26 @@ internal fun skinSeedColor(img: androidx.compose.ui.graphics.ImageBitmap): Color
     }
     val best = buckets.values.maxByOrNull { it[3] } ?: return null
     return Color(best[0] / best[3], best[1] / best[3], best[2] / best[3])
+}
+
+/** Rail header: the current player's face; click to switch accounts quickly. */
+@Composable
+private fun AccountSwitcher(state: AppState) {
+    var open by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    Box {
+        androidx.compose.material3.IconButton(onClick = { open = true }, Modifier.size(56.dp)) {
+            SkinFace(state.http, state.selectedAccount?.skinUrl, state.selectedAccount?.name ?: "?", 44.dp)
+        }
+        androidx.compose.material3.DropdownMenu(open, { open = false }) {
+            state.accounts.forEach { a ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(a.name) },
+                    leadingIcon = { SkinFace(state.http, a.skinUrl, a.name, 24.dp) },
+                    trailingIcon = { if (a.uuid == state.selectedAccount?.uuid) Icon(androidx.compose.material.icons.Icons.Rounded.Check, null) },
+                    onClick = { state.selectAccount(a); open = false },
+                )
+            }
+            androidx.compose.material3.DropdownMenuItem(text = { Text(tr("アカウントを管理")) }, onClick = { state.destination = Destination.ACCOUNTS; state.openInstanceId = null; open = false })
+        }
+    }
 }
