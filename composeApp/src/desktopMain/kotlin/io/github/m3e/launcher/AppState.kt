@@ -262,6 +262,18 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
             onDone(r)
         }
 
+    /** Installs the recommended version of a search result in one click. */
+    fun quickInstall(hit: io.github.m3e.launcher.api.ProjectHit, kind: ContentKind, target: Instance?) = guarded("quick:${hit.id}") {
+        progress["quick:${hit.id}"] = Progress(tr("{0} をインストール中", hit.title))
+        val isPack = kind == ContentKind.MODPACK
+        if (!isPack && target == null) throw io.github.m3e.launcher.api.ApiException(tr("先にインスタンスを作成してください"))
+        val files = mods.provider(hit.provider).versions(hit.id, if (isPack) null else target?.mcVersion, if (isPack) null else target?.loader, kind)
+        val pick = io.github.m3e.launcher.api.VersionPicker.recommended(files, if (isPack) null else target?.mcVersion)
+            ?: throw io.github.m3e.launcher.api.ApiException(tr("{0} に対応するバージョンがありません", target?.name ?: hit.title))
+        progress.remove("quick:${hit.id}")
+        if (isPack) installModpackFromProvider(pick, hit.title) else installContent(target!!, pick, kind, hit.title)
+    }
+
     fun importModpack(file: File) = guarded("modpack") {
         progress["modpack"] = Progress(tr("Modpack を読み込み中"))
         val r = modpacks.import(file) { progress["modpack"] = it }

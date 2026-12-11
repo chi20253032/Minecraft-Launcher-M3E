@@ -87,7 +87,7 @@ fun DiscoverScreen(state: AppState) {
                 loading -> ContainedLoadingIndicator(Modifier.align(Alignment.Center).size(72.dp))
                 error != null -> Text(error!!, color = MaterialTheme.colorScheme.error)
                 else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(results, key = { it.provider + it.id }) { hit -> HitCard(state, hit) { selected = hit } }
+                    items(results, key = { it.provider + it.id }) { hit -> HitCard(state, hit, kind, target) { selected = hit } }
                 }
             }
         }
@@ -96,7 +96,7 @@ fun DiscoverScreen(state: AppState) {
 }
 
 @Composable
-private fun HitCard(state: AppState, hit: ProjectHit, onClick: () -> Unit) {
+private fun HitCard(state: AppState, hit: ProjectHit, kind: ContentKind, target: Instance?, onClick: () -> Unit) {
     ElevatedCard(onClick = onClick, shape = MaterialTheme.shapes.large) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             RemoteIcon(state.http, hit.iconUrl, hit.title, 64.dp)
@@ -110,7 +110,19 @@ private fun HitCard(state: AppState, hit: ProjectHit, onClick: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Download, null, Modifier.size(16.dp)); Text(formatCount(hit.downloads), style = MaterialTheme.typography.labelLarge)
                 }
-                IconButton(onClick = { Platform.openInBrowser(hit.pageUrl) }) { Icon(Icons.Outlined.OpenInNew, tr("ページを開く")) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { Platform.openInBrowser(hit.pageUrl) }) { Icon(Icons.Outlined.OpenInNew, tr("ページを開く")) }
+                    val busy = state.progress.containsKey("quick:${hit.id}") || state.progress.containsKey("mod:${hit.id}")
+                    androidx.compose.material3.FilledTonalButton(
+                        onClick = { state.quickInstall(hit, kind, target) },
+                        enabled = !busy && (kind == ContentKind.MODPACK || target != null),
+                    ) {
+                        if (busy) androidx.compose.material3.LoadingIndicator(Modifier.size(20.dp))
+                        else Icon(Icons.Outlined.Download, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(tr("インストール"))
+                    }
+                }
             }
         }
     }
@@ -121,6 +133,7 @@ private fun VersionsDialog(state: AppState, hit: ProjectHit, kind: ContentKind, 
     val versions = remember { mutableStateListOf<ProjectFile>() }
     var loading by remember { mutableStateOf(true) }
     var allVersions by remember { mutableStateOf(false) }
+    var showTest by remember { mutableStateOf(false) }
     LaunchedEffect(allVersions) {
         loading = true
         val mc = if (allVersions || kind == ContentKind.MODPACK) null else target?.mcVersion
@@ -137,22 +150,37 @@ private fun VersionsDialog(state: AppState, hit: ProjectHit, kind: ContentKind, 
             Column(Modifier.width(560.dp).heightIn(max = 480.dp)) {
                 Text(if (kind == ContentKind.MODPACK) tr("新しいインスタンスとしてインストールします") else tr("インストール先: {0}", target?.name ?: tr("(インスタンスがありません)")),
                     style = MaterialTheme.typography.bodyMedium)
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FilterChip(showTest, { showTest = !showTest }, label = { Text(tr("テスト版も表示")) })
                     FilterChip(allVersions, { allVersions = !allVersions }, label = { Text(tr("非対応バージョンも表示")) })
                 }
                 if (loading) ContainedLoadingIndicator(Modifier.align(Alignment.CenterHorizontally))
                 else if (versions.isEmpty()) Text(tr("対応するバージョンがありません"), color = MaterialTheme.colorScheme.error)
+                val mcForPick = if (allVersions || kind == ContentKind.MODPACK) null else target?.mcVersion
+                val recommended = io.github.m3e.launcher.api.VersionPicker.recommended(versions, mcForPick)
+                val shown = versions.filter { showTest || !io.github.m3e.launcher.api.VersionPicker.isTestBuild(it) || it == recommended }
+                    .sortedByDescending { it == recommended }
+                if (!loading && versions.isNotEmpty() && shown.size < versions.size)
+                    Text(tr("テスト版 {0} 件を非表示", versions.size - shown.size), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 LazyColumn {
-                    items(versions, key = { it.versionId }) { v ->
+                    items(shown, key = { it.versionId }) { v ->
+                        val isRec = v == recommended
                         ListItem(
+                            overlineContent = if (isRec) ({ Text(tr("★ おすすめ"), color = MaterialTheme.colorScheme.primary, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }) else null,
                             headlineContent = { Text(v.name) },
-                            supportingContent = { Text((v.gameVersions.take(4) + v.loaders).joinToString(", ") + if (v.url == null) tr("  ·  手動ダウンロード") else "") },
+                            supportingContent = {
+                                Text((v.gameVersions.take(4) + v.loaders).joinToString(", ") +
+                                    (if (v.channel != "release") "  ·  ${v.channel}" else "") +
+                                    if (v.url == null) tr("  ·  手動ダウンロード") else "")
+                            },
                             trailingContent = {
-                                TextButton(enabled = kind == ContentKind.MODPACK || target != null, onClick = {
+                                val install = {
                                     if (kind == ContentKind.MODPACK) state.installModpackFromProvider(v, hit.title)
                                     else state.installContent(target!!, v, kind, hit.title)
                                     onDismiss()
-                                }) { Text(tr("インストール")) }
+                                }
+                                if (isRec) androidx.compose.material3.Button(enabled = kind == ContentKind.MODPACK || target != null, onClick = install) { Text(tr("インストール")) }
+                                else TextButton(enabled = kind == ContentKind.MODPACK || target != null, onClick = install) { Text(tr("インストール")) }
                             },
                         )
                     }

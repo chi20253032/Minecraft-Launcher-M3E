@@ -59,7 +59,27 @@ data class ProjectFile(
     val loaders: List<String>,
     val dependencies: List<Dependency>,
     val manualUrl: String? = null,
+    /** "release", "beta" or "alpha". */
+    val channel: String = "release",
 )
+
+/** Chooses which version to recommend and which ones count as test builds. */
+object VersionPicker {
+    private val preReleaseMc = Regex("""(-rc|-pre|-snapshot|snapshot|^\d{2}w\d{2}[a-z])""", RegexOption.IGNORE_CASE)
+
+    /** Beta/alpha builds, and builds made for a Minecraft pre-release / release candidate / snapshot. */
+    fun isTestBuild(f: ProjectFile): Boolean =
+        f.channel != "release" || f.gameVersions.any { preReleaseMc.containsMatchIn(it) }
+
+    /**
+     * Newest stable build for exactly [mc] (lists from the APIs are newest first).
+     * Falls back to the newest stable build, then to the newest build of any kind.
+     */
+    fun recommended(files: List<ProjectFile>, mc: String?): ProjectFile? =
+        files.firstOrNull { !isTestBuild(it) && (mc == null || mc in it.gameVersions) }
+            ?: files.firstOrNull { !isTestBuild(it) }
+            ?: files.firstOrNull()
+}
 
 interface ModProvider {
     val id: String
@@ -93,6 +113,7 @@ class ModrinthApi(private val http: HttpClient) : ModProvider {
         @SerialName("game_versions") val gameVersions: List<String> = emptyList(),
         val loaders: List<String> = emptyList(), val files: List<VFile> = emptyList(),
         val dependencies: List<Dep> = emptyList(),
+        @SerialName("version_type") val versionType: String = "release",
     )
     @Serializable data class VFile(val url: String, val filename: String, val primary: Boolean = false, val hashes: Map<String, String> = emptyMap())
     @Serializable data class Dep(
@@ -175,6 +196,7 @@ class ModrinthApi(private val http: HttpClient) : ModProvider {
             dependencies = dependencies.filter { it.projectId != null }.map {
                 Dependency(it.projectId!!, it.versionId, it.type == "required", it.type == "incompatible")
             },
+            channel = versionType,
         )
     }
 }
@@ -199,6 +221,8 @@ class CurseForgeApi(private val http: HttpClient, private val apiKey: String) : 
         val id: Long, val modId: Long, val displayName: String = "", val fileName: String,
         val downloadUrl: String? = null, val hashes: List<Hash> = emptyList(),
         val gameVersions: List<String> = emptyList(), val dependencies: List<CfDep> = emptyList(),
+        /** 1 = release, 2 = beta, 3 = alpha */
+        val releaseType: Int = 1,
     )
     @Serializable data class Hash(val value: String, val algo: Int)
     @Serializable data class CfDep(val modId: Long, val relationType: Int)
@@ -291,6 +315,7 @@ class CurseForgeApi(private val http: HttpClient, private val apiKey: String) : 
             dependencies = dependencies.filter { it.relationType == 3 || it.relationType == 5 }
                 .map { Dependency(it.modId.toString(), null, it.relationType == 3, it.relationType == 5) },
             manualUrl = page?.let { "$it/files/$id" },
+            channel = when (releaseType) { 2 -> "beta"; 3 -> "alpha"; else -> "release" },
         )
     }
 

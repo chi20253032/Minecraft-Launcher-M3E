@@ -101,3 +101,24 @@ class CoreTest {
         assertEquals(LoaderType.NEOFORGE to "21.1.77", Importer.detectLoaderFromVersionId("neoforge-21.1.77"))
     }
 }
+
+class VersionPickerTest {
+    private fun f(id: String, games: List<String>, channel: String = "release") =
+        io.github.m3e.launcher.api.ProjectFile("modrinth", "p", id, id, "$id.jar", "u", null, games, listOf("fabric"), emptyList(), channel = channel)
+
+    @Test fun picksNewestStableForExactVersion() {
+        // Same shape as Fabric API's list: an rc build first, then stable builds (newest first).
+        val list = listOf(f("rc", listOf("26.4.1-rc-1", "26.4")), f("new", listOf("26.4")), f("old", listOf("26.4")))
+        val P = io.github.m3e.launcher.api.VersionPicker
+        assertEquals("new", P.recommended(list, "26.4")!!.versionId)
+        assertTrue(P.isTestBuild(list[0])); assertFalse(P.isTestBuild(list[1]))
+    }
+
+    @Test fun skipsBetaAndFallsBack() {
+        val P = io.github.m3e.launcher.api.VersionPicker
+        assertEquals("rel", P.recommended(listOf(f("beta", listOf("1.21.1"), "beta"), f("rel", listOf("1.21.1"))), "1.21.1")!!.versionId)
+        assertEquals("only", P.recommended(listOf(f("only", listOf("1.21"), "alpha")), "1.21.1")!!.versionId)
+        assertTrue(P.isTestBuild(f("snap", listOf("25w14a"))))
+        assertEquals(null, P.recommended(emptyList(), "1.21.1"))
+    }
+}
