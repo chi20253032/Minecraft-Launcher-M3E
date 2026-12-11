@@ -1,5 +1,7 @@
 package io.github.m3e.launcher.ui
 
+import io.github.m3e.launcher.i18n.tr
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SystemUpdateAlt
@@ -70,7 +73,7 @@ fun InstanceDetailScreen(state: AppState, id: String) {
     var confirmDelete by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { state.openInstanceId = null }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "戻る") }
+            IconButton(onClick = { state.openInstanceId = null }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("戻る")) }
             Spacer(Modifier.width(8.dp))
             ShapeAvatar(inst.name, 64.dp)
             Spacer(Modifier.width(16.dp))
@@ -81,15 +84,18 @@ fun InstanceDetailScreen(state: AppState, id: String) {
                     LoaderBadge(inst.loader, inst.loaderVersion)
                 }
             }
-            IconButton(onClick = { Platform.openFolder(state.storage.gameDir(inst)) }) { Icon(Icons.Outlined.FolderOpen, "フォルダを開く") }
-            IconButton(onClick = { saveFile("Modrinth 形式で書き出し", "${inst.name}.mrpack")?.let { state.exportMrpack(inst, it) } }) { Icon(Icons.Outlined.Upload, "書き出し") }
-            IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Outlined.Delete, "削除") }
+            IconButton(onClick = { state.installOnly(inst) }, enabled = !state.progress.containsKey(inst.id)) {
+                Icon(Icons.Outlined.Download, tr("ログインせずにインストールだけ行う"))
+            }
+            IconButton(onClick = { Platform.openFolder(state.storage.gameDir(inst)) }) { Icon(Icons.Outlined.FolderOpen, tr("フォルダを開く")) }
+            IconButton(onClick = { saveFile(tr("Modrinth 形式で書き出し"), "${inst.name}.mrpack")?.let { state.exportMrpack(inst, it) } }) { Icon(Icons.Outlined.Upload, tr("書き出し")) }
+            IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Outlined.Delete, tr("削除")) }
             Spacer(Modifier.width(8.dp))
             PlayButton(state, inst, large = true)
         }
         ProgressPanel(state.progress[inst.id], Modifier.padding(top = 12.dp))
         PrimaryTabRow(selectedTabIndex = tab, Modifier.padding(top = 12.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-            tabs.forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }) }
+            tabs.forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(tr(t)) }) }
         }
         Column(Modifier.padding(top = 16.dp).weight(1f)) {
             when (tab) {
@@ -104,10 +110,10 @@ fun InstanceDetailScreen(state: AppState, id: String) {
     }
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
-        title = { Text("「${inst.name}」を削除しますか？") },
-        text = { Text("ワールドや Mod を含むインスタンスのフォルダがすべて削除されます。元に戻せません。") },
-        confirmButton = { TextButton(onClick = { state.deleteInstance(inst); confirmDelete = false }) { Text("削除", color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("キャンセル") } },
+        title = { Text(tr("「{0}」を削除しますか？", inst.name)) },
+        text = { Text(tr("ワールドや Mod を含むインスタンスのフォルダがすべて削除されます。元に戻せません。")) },
+        confirmButton = { TextButton(onClick = { state.deleteInstance(inst); confirmDelete = false }) { Text(tr("削除"), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(tr("キャンセル")) } },
     )
 }
 
@@ -125,27 +131,27 @@ private fun ContentTab(state: AppState, inst: Instance, kind: ContentKind) {
     Column {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             FilledTonalButton(onClick = { state.discoverTarget = inst.id; state.destination = Destination.DISCOVER }) {
-                Icon(Icons.Outlined.Add, null); Spacer(Modifier.width(6.dp)); Text("${kind.label}を追加")
+                Icon(Icons.Outlined.Add, null); Spacer(Modifier.width(6.dp)); Text(tr("{0}を追加", kind.label))
             }
             if (kind == ContentKind.MOD) {
                 OutlinedButton(enabled = busy == null, onClick = {
-                    run("更新を確認中") { updates.clear(); updates.addAll(state.mods.checkUpdates(inst)); if (updates.isEmpty()) state.notify("すべて最新です") }
-                }) { Icon(Icons.Outlined.SystemUpdateAlt, null); Spacer(Modifier.width(6.dp)); Text("更新を確認") }
+                    run(tr("更新を確認中")) { updates.clear(); updates.addAll(state.mods.checkUpdates(inst)); if (updates.isEmpty()) state.notify(tr("すべて最新です")) }
+                }) { Icon(Icons.Outlined.SystemUpdateAlt, null); Spacer(Modifier.width(6.dp)); Text(tr("更新を確認")) }
                 OutlinedButton(enabled = busy == null, onClick = {
-                    run("識別中") { val n = state.mods.identify(inst); state.notify("$n 件の Mod を識別しました") }
-                }) { Icon(Icons.Outlined.Search, null); Spacer(Modifier.width(6.dp)); Text("Mod を識別") }
+                    run(tr("識別中")) { val n = state.mods.identify(inst); state.notify(tr("{0} 件の Mod を識別しました", n)) }
+                }) { Icon(Icons.Outlined.Search, null); Spacer(Modifier.width(6.dp)); Text(tr("Mod を識別")) }
             }
-            OutlinedButton(onClick = { Platform.openFolder(File(state.storage.gameDir(inst), kind.folder)) }) { Text("フォルダ") }
+            OutlinedButton(onClick = { Platform.openFolder(File(state.storage.gameDir(inst), kind.folder)) }) { Text(tr("フォルダ")) }
             Spacer(Modifier.weight(1f))
-            Text("${items.size} 件", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr("{0} 件", items.size), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         busy?.let { ProgressPanel(io.github.m3e.launcher.core.Progress(it), Modifier.padding(top = 8.dp)) }
         if (updates.isNotEmpty()) Card(Modifier.padding(top = 12.dp).fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("${updates.size} 件の更新があります", Modifier.weight(1f))
+                Text(tr("{0} 件の更新があります", updates.size), Modifier.weight(1f))
                 FilledTonalButton(onClick = {
-                    run("更新中") { for (u in updates.toList()) { state.mods.applyUpdate(inst, u); updates.remove(u) }; state.notify("更新しました") }
-                }) { Text("すべて更新") }
+                    run(tr("更新中")) { for (u in updates.toList()) { state.mods.applyUpdate(inst, u); updates.remove(u) }; state.notify(tr("更新しました")) }
+                }) { Text(tr("すべて更新")) }
             }
         }
         LazyColumn(Modifier.padding(top = 8.dp)) {
@@ -165,14 +171,14 @@ private fun ContentRow(c: LocalContent, update: UpdateInfo?, onToggle: (Boolean)
             Text(buildString {
                 append(c.meta?.versionName ?: c.baseName)
                 c.meta?.provider?.let { append("  ·  ").append(if (it == "modrinth") "Modrinth" else "CurseForge") }
-                update?.let { append("  ·  更新: ").append(it.latest.name) }
+                update?.let { append(tr("  ·  更新: ")).append(it.latest.name) }
             })
         },
         leadingContent = { ShapeAvatar(c.displayName, 40.dp) },
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Switch(c.enabled, onToggle)
-                IconButton(onClick = onDelete) { Icon(Icons.Outlined.Delete, "削除") }
+                IconButton(onClick = onDelete) { Icon(Icons.Outlined.Delete, tr("削除")) }
             }
         },
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -182,14 +188,14 @@ private fun ContentRow(c: LocalContent, update: UpdateInfo?, onToggle: (Boolean)
 @Composable
 private fun WorldsTab(state: AppState, inst: Instance) {
     val saves = File(state.storage.gameDir(inst), "saves").listFiles().orEmpty().filter { it.isDirectory }.sortedByDescending { it.lastModified() }
-    if (saves.isEmpty()) Text("ワールドはまだありません", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (saves.isEmpty()) Text(tr("ワールドはまだありません"), color = MaterialTheme.colorScheme.onSurfaceVariant)
     LazyColumn {
         items(saves, key = { it.name }) { w ->
             ListItem(
                 headlineContent = { Text(w.name) },
                 supportingContent = { Text(java.text.SimpleDateFormat("yyyy/MM/dd HH:mm").format(java.util.Date(w.lastModified()))) },
                 leadingContent = { ShapeAvatar(w.name, 40.dp, MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer) },
-                trailingContent = { IconButton(onClick = { Platform.openFolder(w) }) { Icon(Icons.Outlined.FolderOpen, "開く") } },
+                trailingContent = { IconButton(onClick = { Platform.openFolder(w) }) { Icon(Icons.Outlined.FolderOpen, tr("開く")) } },
                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
             )
         }
@@ -202,7 +208,7 @@ private fun LogTab(state: AppState, inst: Instance) {
     val list = rememberLazyListState()
     LaunchedEffect(lines.size) { if (lines.isNotEmpty()) list.scrollToItem(lines.lastIndex) }
     Card(Modifier.fillMaxSize(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest)) {
-        if (lines.isEmpty()) Text("ゲームを起動するとログが表示されます", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (lines.isEmpty()) Text(tr("ゲームを起動するとログが表示されます"), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         SelectionContainer {
             LazyColumn(Modifier.padding(12.dp), state = list) {
                 items(lines.size) { i ->
@@ -228,12 +234,12 @@ private fun InstanceSettingsTab(state: AppState, inst: Instance) {
     var mc by remember(inst.id) { mutableStateOf(inst.mcVersion) }
     val maxMem = 32768f
     Column(Modifier.width(560.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        OutlinedTextField(name, { name = it }, label = { Text("名前") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        Dropdown("Minecraft バージョン", state.manifest?.versions.orEmpty().map { it.id }, mc, { it }, { mc = it }, Modifier.fillMaxWidth())
-        Text("メモリ: ${memory.toInt()} MB", style = MaterialTheme.typography.labelLarge)
+        OutlinedTextField(name, { name = it }, label = { Text(tr("名前")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Dropdown(tr("Minecraft バージョン"), state.manifest?.versions.orEmpty().map { it.id }, mc, { it }, { mc = it }, Modifier.fillMaxWidth())
+        Text(tr("メモリ: {0} MB", memory.toInt()), style = MaterialTheme.typography.labelLarge)
         Slider(memory, { memory = (it / 512).toInt() * 512f }, valueRange = 1024f..maxMem)
-        OutlinedTextField(jvmArgs, { jvmArgs = it }, label = { Text("追加の JVM 引数") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(javaPath, { javaPath = it }, label = { Text("Java のパス (空欄で自動)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(jvmArgs, { jvmArgs = it }, label = { Text(tr("追加の JVM 引数")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(javaPath, { javaPath = it }, label = { Text(tr("Java のパス (空欄で自動)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
         FilledTonalButton(onClick = {
             val changedVersion = mc != inst.mcVersion
             state.saveInstance(inst.copy(
@@ -241,7 +247,7 @@ private fun InstanceSettingsTab(state: AppState, inst: Instance) {
                 installedVersionId = if (changedVersion) null else inst.installedVersionId,
                 loaderVersion = if (changedVersion) null else inst.loaderVersion,
             ))
-            state.notify("保存しました")
-        }) { Text("保存") }
+            state.notify(tr("保存しました"))
+        }) { Text(tr("保存")) }
     }
 }

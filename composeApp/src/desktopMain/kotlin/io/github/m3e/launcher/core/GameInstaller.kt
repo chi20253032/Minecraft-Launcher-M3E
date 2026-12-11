@@ -1,5 +1,7 @@
 package io.github.m3e.launcher.core
 
+import io.github.m3e.launcher.i18n.tr
+
 import io.github.m3e.launcher.api.ApiException
 import io.github.m3e.launcher.api.LoaderMeta
 import io.github.m3e.launcher.api.MojangApi
@@ -37,7 +39,7 @@ class GameInstaller(
 ) {
     /** Ensures everything for [inst] is present. Returns the (possibly updated) instance and resolved version. */
     suspend fun install(inst: Instance, onProgress: (Progress) -> Unit): Pair<Instance, ResolvedVersion> = withContext(Dispatchers.IO) {
-        onProgress(Progress("バージョン情報を取得中"))
+        onProgress(Progress(tr("バージョン情報を取得中")))
         ensureVanillaJson(inst.mcVersion)
 
         val versionId = when (inst.loader) {
@@ -53,14 +55,14 @@ class GameInstaller(
         val f = File(storage.versions, "$mc/$mc.json")
         if (f.isFile) return f
         val entry = mojang.manifest().versions.firstOrNull { it.id == mc } ?: mojang.manifest(force = true).versions.firstOrNull { it.id == mc }
-            ?: throw ApiException("バージョン $mc が見つかりません")
+            ?: throw ApiException(tr("バージョン {0} が見つかりません", mc))
         downloader.download(DownloadTask(entry.url, f, entry.sha1.ifBlank { null }))
         return f
     }
 
     private suspend fun installProfileLoader(inst: Instance): String {
         val version = inst.loaderVersion ?: loaders.loaderVersions(inst.loader, inst.mcVersion).firstOrNull()
-            ?: throw ApiException("${inst.loader.displayName} は ${inst.mcVersion} に対応していません")
+            ?: throw ApiException(tr("{0} は {1} に対応していません", inst.loader.displayName, inst.mcVersion))
         val profile = loaders.profileJson(inst.loader, inst.mcVersion, version)
         val id = profile.str("id")!!
         val f = File(storage.versions, "$id/$id.json")
@@ -73,7 +75,7 @@ class GameInstaller(
     private suspend fun installForgeLike(inst: Instance, onProgress: (Progress) -> Unit): String {
         inst.installedVersionId?.let { if (File(storage.versions, "$it/$it.json").isFile) return it }
         val version = inst.loaderVersion ?: loaders.loaderVersions(inst.loader, inst.mcVersion).firstOrNull()
-            ?: throw ApiException("${inst.loader.displayName} は ${inst.mcVersion} に対応していません")
+            ?: throw ApiException(tr("{0} は {1} に対応していません", inst.loader.displayName, inst.mcVersion))
 
         // Installer needs the vanilla client and a launcher_profiles.json in the target directory.
         resolve(inst.mcVersion, onProgress)
@@ -81,7 +83,7 @@ class GameInstaller(
         if (!profiles.exists()) profiles.writeText("""{"profiles":{},"selectedProfile":"","clientToken":"","authenticationDatabase":{}}""")
 
         val installer = File(storage.cache, "installers/${inst.loader.name.lowercase()}-${inst.mcVersion}-$version-installer.jar")
-        onProgress(Progress("${inst.loader.displayName} インストーラを取得中"))
+        onProgress(Progress(tr("{0} インストーラを取得中", inst.loader.displayName)))
         downloader.download(DownloadTask(loaders.installerUrl(inst.loader, inst.mcVersion, version), installer))
 
         val vanillaJson = AppJson.parseToJsonElement(File(storage.versions, "${inst.mcVersion}/${inst.mcVersion}.json").readText()) as JsonObject
@@ -89,18 +91,18 @@ class GameInstaller(
             File(exe.parentFile, if (Platform.os == Os.WINDOWS) "java.exe" else "java").takeIf { it.isFile } ?: exe
         }
         val before = storage.versions.list().orEmpty().toSet()
-        onProgress(Progress("${inst.loader.displayName} をインストール中 (数分かかります)"))
+        onProgress(Progress(tr("{0} をインストール中 (数分かかります)", inst.loader.displayName)))
         val proc = ProcessBuilder(javaExe.path, "-jar", installer.path, "--installClient", storage.root.path)
             .directory(storage.cache).redirectErrorStream(true).start()
         val log = proc.inputStream.bufferedReader().readText()
         val code = proc.waitFor()
         File(storage.cache, "installers/last-install.log").writeText(log)
-        if (code != 0) throw ApiException("${inst.loader.displayName} のインストールに失敗しました (exit $code)。cache/installers/last-install.log を確認してください")
+        if (code != 0) throw ApiException(tr("{0} のインストールに失敗しました (exit {1})。cache/installers/last-install.log を確認してください", inst.loader.displayName, code))
 
         val created = storage.versions.list().orEmpty().toSet() - before
         val candidates = created.ifEmpty { storage.versions.list().orEmpty().toSet() }
         return candidates.firstOrNull { it.contains(version) && File(storage.versions, "$it/$it.json").isFile }
-            ?: throw ApiException("インストールされたバージョンが見つかりません")
+            ?: throw ApiException(tr("インストールされたバージョンが見つかりません"))
     }
 
     /** Loads the full (merged) version JSON and downloads client, libraries, natives, assets and Java. */
@@ -123,7 +125,7 @@ class GameInstaller(
             tasks += DownloadTask(f.str("url")!!, target, f.str("sha1"))
             loggingArg = logging.str("argument")?.replace("\${path}", target.path)
         }
-        downloader.downloadAll("ライブラリ", tasks, onProgress)
+        downloader.downloadAll(tr("ライブラリ"), tasks, onProgress)
 
         val (assetId, gameAssets) = installAssets(json, onProgress)
         val nativesDir = File(storage.versions, "$versionId/natives")
@@ -141,10 +143,10 @@ class GameInstaller(
 
     private fun loadMerged(id: String, depth: Int = 0): JsonObject {
         val f = File(storage.versions, "$id/$id.json")
-        if (!f.isFile) throw ApiException("バージョン JSON がありません: $id")
+        if (!f.isFile) throw ApiException(tr("バージョン JSON がありません: {0}", id))
         val json = AppJson.parseToJsonElement(f.readText()) as JsonObject
         val parent = json.str("inheritsFrom") ?: return json
-        require(depth < 5) { "inheritsFrom が深すぎます" }
+        require(depth < 5) { tr("inheritsFrom が深すぎます") }
         return mergeVersionJson(loadMerged(parent, depth + 1), json)
     }
 
@@ -161,7 +163,7 @@ class GameInstaller(
             DownloadTask("https://resources.download.minecraft.net/${hash.take(2)}/$hash", File(storage.assets, "objects/${hash.take(2)}/$hash"),
                 hash, v["size"]!!.jsonPrimitive.int.toLong())
         }
-        downloader.downloadAll("アセット", tasks, onProgress)
+        downloader.downloadAll(tr("アセット"), tasks, onProgress)
 
         val virtual = (index["virtual"] as? JsonPrimitive)?.content == "true" || (index["map_to_resources"] as? JsonPrimitive)?.content == "true"
         if (!virtual) return id to storage.assets

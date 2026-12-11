@@ -1,5 +1,7 @@
 package io.github.m3e.launcher.ui
 
+import io.github.m3e.launcher.i18n.tr
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,9 +47,9 @@ fun InstancesScreen(state: AppState) {
     var creating by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
         Column {
-            ScreenTitle("インスタンス", "${state.instances.size} 個") {
-                OutlinedButton(onClick = { pickFile("Modpack を選択", listOf(".mrpack", ".zip"))?.let(state::importModpack) }) {
-                    Icon(Icons.Outlined.FileOpen, null); Spacer(Modifier.width(8.dp)); Text("Modpack を読み込む")
+            ScreenTitle(tr("インスタンス"), tr("{0} 個", state.instances.size)) {
+                OutlinedButton(onClick = { pickFile(tr("Modpack を選択"), listOf(".mrpack", ".zip"))?.let(state::importModpack) }) {
+                    Icon(Icons.Outlined.FileOpen, null); Spacer(Modifier.width(8.dp)); Text(tr("Modpack を読み込む"))
                 }
             }
             ProgressPanel(state.progress["modpack"], Modifier.padding(bottom = 12.dp))
@@ -66,7 +68,7 @@ fun InstancesScreen(state: AppState) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 LoaderBadge(inst.loader, inst.loaderVersion)
                             }
-                            inst.importedFrom?.let { Text("$it から", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            inst.importedFrom?.let { Text(tr("{0} から", tr(it)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                             PlayButton(state, inst, large = false)
                             ProgressPanel(state.progress[inst.id])
                         }
@@ -75,7 +77,7 @@ fun InstancesScreen(state: AppState) {
             }
         }
         MediumExtendedFloatingActionButton(
-            text = { Text("新規作成") },
+            text = { Text(tr("新規作成")) },
             icon = { Icon(Icons.Outlined.Add, null) },
             onClick = { creating = true },
             modifier = Modifier.align(Alignment.BottomEnd),
@@ -102,25 +104,25 @@ fun CreateInstanceDialog(state: AppState, onDismiss: () -> Unit) {
         loadingLoaders = true
         runCatching { state.loaderMeta.loaderVersions(loader, v) }
             .onSuccess { loaderVersions.addAll(it); loaderVersion = it.firstOrNull() }
-            .onFailure { state.notify("${loader.displayName} のバージョン取得に失敗: ${it.message}") }
+            .onFailure { state.notify(tr("{0} のバージョン取得に失敗: {1}", loader.displayName, it.message)) }
         loadingLoaders = false
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("インスタンスを作成") },
+        title = { Text(tr("インスタンスを作成")) },
         text = {
             Column(Modifier.width(480.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("名前") }, placeholder = { Text(mc ?: "") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Dropdown("Minecraft バージョン", versions, mc, { it }, { mc = it }, Modifier.fillMaxWidth())
+                OutlinedTextField(name, { name = it }, label = { Text(tr("名前")) }, placeholder = { Text(mc ?: "") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Dropdown(tr("Minecraft バージョン"), versions, mc, { it }, { mc = it }, Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(showSnapshots, { showSnapshots = it }); Text("スナップショットも表示")
+                    Checkbox(showSnapshots, { showSnapshots = it }); Text(tr("スナップショットも表示"))
                 }
-                Text("Mod ローダー", style = MaterialTheme.typography.labelLarge)
+                Text(tr("Mod ローダー"), style = MaterialTheme.typography.labelLarge)
                 ConnectedChoice(LoaderType.entries, loader, { it.displayName }, { loader = it })
                 if (loader != LoaderType.VANILLA) {
-                    if (!loadingLoaders && loaderVersions.isEmpty()) Text("このバージョンに対応する ${loader.displayName} はありません", color = MaterialTheme.colorScheme.error)
-                    Dropdown("${loader.displayName} バージョン", loaderVersions, loaderVersion, { it }, { loaderVersion = it }, Modifier.fillMaxWidth(), enabled = !loadingLoaders)
+                    if (!loadingLoaders && loaderVersions.isEmpty()) Text(tr("このバージョンに対応する {0} はありません", loader.displayName), color = MaterialTheme.colorScheme.error)
+                    Dropdown(tr("{0} バージョン", loader.displayName), loaderVersions, loaderVersion, { it }, { loaderVersion = it }, Modifier.fillMaxWidth(), enabled = !loadingLoaders)
                 }
                 Spacer(Modifier.height(4.dp))
             }
@@ -129,8 +131,8 @@ fun CreateInstanceDialog(state: AppState, onDismiss: () -> Unit) {
             TextButton(
                 enabled = mc != null && (loader == LoaderType.VANILLA || loaderVersion != null),
                 onClick = { state.createInstance(name.ifBlank { mc!! }, mc!!, loader, loaderVersion); onDismiss() },
-            ) { Text("作成") }
+            ) { Text(tr("作成")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("キャンセル")) } },
     )
 }

@@ -1,5 +1,7 @@
 package io.github.m3e.launcher.ui
 
+import io.github.m3e.launcher.i18n.tr
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,15 +71,15 @@ fun DiscoverScreen(state: AppState) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        ScreenTitle("コンテンツを探す", target?.let { "インストール先: ${it.name} (${it.mcVersion} · ${it.loader.displayName})" })
+        ScreenTitle(tr("コンテンツを探す"), target?.let { tr("インストール先: {0} ({1} · {2})", it.name, it.mcVersion, it.loader.displayName) })
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
             ConnectedChoice(listOf("modrinth", "curseforge"), providerId, { if (it == "modrinth") "Modrinth" else "CurseForge" }, { providerId = it })
-            if (state.instances.isNotEmpty()) Dropdown("インストール先", state.instances.toList(), target, { it.name }, { state.discoverTarget = it.id }, Modifier.width(280.dp))
+            if (state.instances.isNotEmpty()) Dropdown(tr("インストール先"), state.instances.toList(), target, { it.name }, { state.discoverTarget = it.id }, Modifier.width(280.dp))
         }
         Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ContentKind.entries.forEach { k -> FilterChip(kind == k, { kind = k }, label = { Text(k.label) }) }
         }
-        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), placeholder = { Text("検索…") }, leadingIcon = { Icon(Icons.Outlined.Search, null) },
+        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), placeholder = { Text(tr("検索…")) }, leadingIcon = { Icon(Icons.Outlined.Search, null) },
             singleLine = true, shape = MaterialTheme.shapes.extraLarge)
         ProgressPanel(state.progress["modpack"], Modifier.padding(top = 8.dp))
         Box(Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp)) {
@@ -108,7 +110,7 @@ private fun HitCard(state: AppState, hit: ProjectHit, onClick: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Download, null, Modifier.size(16.dp)); Text(formatCount(hit.downloads), style = MaterialTheme.typography.labelLarge)
                 }
-                IconButton(onClick = { Platform.openInBrowser(hit.pageUrl) }) { Icon(Icons.Outlined.OpenInNew, "ページを開く") }
+                IconButton(onClick = { Platform.openInBrowser(hit.pageUrl) }) { Icon(Icons.Outlined.OpenInNew, tr("ページを開く")) }
             }
         }
     }
@@ -125,7 +127,7 @@ private fun VersionsDialog(state: AppState, hit: ProjectHit, kind: ContentKind, 
         val loader = if (allVersions || kind == ContentKind.MODPACK) null else target?.loader
         runCatching { state.mods.provider(hit.provider).versions(hit.id, mc, loader, kind) }
             .onSuccess { versions.clear(); versions.addAll(it) }
-            .onFailure { state.notify(it.message ?: "取得に失敗しました") }
+            .onFailure { state.notify(it.message ?: tr("取得に失敗しました")) }
         loading = false
     }
     AlertDialog(
@@ -133,30 +135,30 @@ private fun VersionsDialog(state: AppState, hit: ProjectHit, kind: ContentKind, 
         title = { Text(hit.title) },
         text = {
             Column(Modifier.width(560.dp).heightIn(max = 480.dp)) {
-                Text(if (kind == ContentKind.MODPACK) "新しいインスタンスとしてインストールします" else "インストール先: ${target?.name ?: "(インスタンスがありません)"}",
+                Text(if (kind == ContentKind.MODPACK) tr("新しいインスタンスとしてインストールします") else tr("インストール先: {0}", target?.name ?: tr("(インスタンスがありません)")),
                     style = MaterialTheme.typography.bodyMedium)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    FilterChip(allVersions, { allVersions = !allVersions }, label = { Text("非対応バージョンも表示") })
+                    FilterChip(allVersions, { allVersions = !allVersions }, label = { Text(tr("非対応バージョンも表示")) })
                 }
                 if (loading) ContainedLoadingIndicator(Modifier.align(Alignment.CenterHorizontally))
-                else if (versions.isEmpty()) Text("対応するバージョンがありません", color = MaterialTheme.colorScheme.error)
+                else if (versions.isEmpty()) Text(tr("対応するバージョンがありません"), color = MaterialTheme.colorScheme.error)
                 LazyColumn {
                     items(versions, key = { it.versionId }) { v ->
                         ListItem(
                             headlineContent = { Text(v.name) },
-                            supportingContent = { Text((v.gameVersions.take(4) + v.loaders).joinToString(", ") + if (v.url == null) "  ·  手動ダウンロード" else "") },
+                            supportingContent = { Text((v.gameVersions.take(4) + v.loaders).joinToString(", ") + if (v.url == null) tr("  ·  手動ダウンロード") else "") },
                             trailingContent = {
                                 TextButton(enabled = kind == ContentKind.MODPACK || target != null, onClick = {
                                     if (kind == ContentKind.MODPACK) state.installModpackFromProvider(v, hit.title)
                                     else state.installContent(target!!, v, kind, hit.title)
                                     onDismiss()
-                                }) { Text("インストール") }
+                                }) { Text(tr("インストール")) }
                             },
                         )
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(tr("閉じる")) } },
     )
 }

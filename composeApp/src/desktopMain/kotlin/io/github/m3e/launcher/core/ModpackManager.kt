@@ -1,5 +1,7 @@
 package io.github.m3e.launcher.core
 
+import io.github.m3e.launcher.i18n.tr
+
 import io.github.m3e.launcher.api.ApiException
 import io.github.m3e.launcher.api.CurseForgeApi
 import io.github.m3e.launcher.api.ProjectFile
@@ -38,7 +40,7 @@ class ModpackManager(
             when {
                 z.getEntry("modrinth.index.json") != null -> importMrpack(z, nameOverride, onProgress)
                 z.getEntry("manifest.json") != null -> importCurseForge(z, nameOverride, onProgress)
-                else -> throw ApiException("対応していない Modpack 形式です")
+                else -> throw ApiException(tr("対応していない Modpack 形式です"))
             }
         }
     }
@@ -62,10 +64,10 @@ class ModpackManager(
             if (e.obj("env")?.str("client") == "unsupported") return@mapNotNull null
             val path = e.str("path")!!
             val target = File(gameDir, path).canonicalFile
-            require(target.path.startsWith(gameDir.canonicalPath)) { "不正なパス: $path" }
+            require(target.path.startsWith(gameDir.canonicalPath)) { tr("不正なパス: {0}", path) }
             DownloadTask(e.arr("downloads")!!.first().jsonPrimitive.content, target, e.obj("hashes")?.str("sha1"))
         }
-        downloader.downloadAll("Modpack のファイル", tasks, onProgress)
+        downloader.downloadAll(tr("Modpack のファイル"), tasks, onProgress)
         extractOverrides(z, listOf("overrides/", "client-overrides/"), gameDir)
         return ModpackImport(inst, emptyList())
     }
@@ -84,7 +86,7 @@ class ModpackManager(
         val ids = manifest.arr("files").orEmpty().map { (it as JsonObject)["fileID"]!!.jsonPrimitive.long }
         val manual = mutableListOf<ProjectFile>()
         if (ids.isNotEmpty()) {
-            if (!cf.available) throw ApiException("CurseForge の Modpack には API キーが必要です")
+            if (!cf.available) throw ApiException(tr("CurseForge の Modpack には API キーが必要です"))
             val files = cf.files(ids)
             val idx = mutableMapOf<String, InstalledContent>()
             val tasks = files.mapNotNull { f ->
@@ -98,7 +100,7 @@ class ModpackManager(
                     DownloadTask(f.url, File(gameDir, "$folder/${f.fileName}"), f.sha1)
                 }
             }
-            downloader.downloadAll("Modpack のファイル", tasks, onProgress)
+            downloader.downloadAll(tr("Modpack のファイル"), tasks, onProgress)
             File(storage.instanceDir(inst.id), "content.json")
                 .writeText(AppJson.encodeToString(MapSerializer(String.serializer(), InstalledContent.serializer()), idx))
         }

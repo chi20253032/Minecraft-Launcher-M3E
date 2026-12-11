@@ -1,5 +1,7 @@
 package io.github.m3e.launcher.ui
 
+import io.github.m3e.launcher.i18n.tr
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,7 +41,20 @@ fun HomeScreen(state: AppState) {
     val account = state.selectedAccount
     val last = state.instances.maxByOrNull { maxOf(it.lastPlayed, it.createdAt) }
     Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-        Text(if (account != null) "おかえりなさい、${account.name}" else "ようこそ", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.SemiBold)
+        Text(if (account != null) tr("おかえりなさい、{0}", account.name) else tr("ようこそ"), style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.SemiBold)
+
+        state.appUpdate?.let { u ->
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer), shape = MaterialTheme.shapes.large) {
+                Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("新しいバージョン {0} があります", u.version), style = MaterialTheme.typography.titleMedium)
+                        if (u.notes.isNotBlank()) Text(u.notes.lines().take(3).joinToString("\n"), style = MaterialTheme.typography.bodySmall)
+                    }
+                    FilledTonalButton(onClick = state::installAppUpdate, enabled = !state.progress.containsKey("update")) { Text(tr("アップデート")) }
+                }
+            }
+            ProgressPanel(state.progress["update"])
+        }
 
         // Hero card
         Card(
@@ -52,11 +67,11 @@ fun HomeScreen(state: AppState) {
                 Spacer(Modifier.width(28.dp))
                 Column(Modifier.weight(1f)) {
                     if (last == null) {
-                        Text("最初のインスタンスを作成しましょう", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text(tr("最初のインスタンスを作成しましょう"), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
                         Spacer(Modifier.height(16.dp))
-                        Button(onClick = { state.destination = Destination.INSTANCES }) { Icon(Icons.Outlined.Add, null); Spacer(Modifier.width(8.dp)); Text("インスタンスを作成") }
+                        Button(onClick = { state.destination = Destination.INSTANCES }) { Icon(Icons.Outlined.Add, null); Spacer(Modifier.width(8.dp)); Text(tr("インスタンスを作成")) }
                     } else {
-                        Text("前回のプレイ", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text(tr("前回のプレイ"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
                         Text(last.name, style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.onPrimaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("Minecraft ${last.mcVersion}", color = MaterialTheme.colorScheme.onPrimaryContainer)
@@ -71,7 +86,7 @@ fun HomeScreen(state: AppState) {
         ProgressPanel(last?.let { state.progress[it.id] })
 
         if (state.instances.size > 1) {
-            Text("最近のインスタンス", style = MaterialTheme.typography.titleLarge)
+            Text(tr("最近のインスタンス"), style = MaterialTheme.typography.titleLarge)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 items(state.instances.filter { it.id != last?.id }.take(10), key = { it.id }) { inst ->
                     ElevatedCard(
@@ -92,8 +107,8 @@ fun HomeScreen(state: AppState) {
         if (account == null) {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer), shape = MaterialTheme.shapes.large) {
                 Row(Modifier.padding(20.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("プレイするには Minecraft を所有している Microsoft アカウントでログインしてください", Modifier.weight(1f))
-                    FilledTonalButton(onClick = { state.destination = Destination.ACCOUNTS }) { Text("ログイン") }
+                    Text(tr("プレイするには Minecraft を所有している Microsoft アカウントでログインしてください"), Modifier.weight(1f))
+                    FilledTonalButton(onClick = { state.destination = Destination.ACCOUNTS }) { Text(tr("ログイン")) }
                 }
             }
         }
@@ -114,7 +129,7 @@ fun PlayButton(state: AppState, inst: Instance, large: Boolean) {
         ) {
             Icon(if (isRunning) Icons.Filled.Stop else Icons.Filled.PlayArrow, null, Modifier.size(28.dp))
             Spacer(Modifier.width(12.dp))
-            Text(if (isRunning) "終了" else if (busy) "準備中…" else "プレイ", style = MaterialTheme.typography.titleLarge)
+            Text(if (isRunning) tr("終了") else if (busy) tr("準備中…") else tr("プレイ"), style = MaterialTheme.typography.titleLarge)
         }
     } else {
         FilledTonalButton(
@@ -124,7 +139,7 @@ fun PlayButton(state: AppState, inst: Instance, large: Boolean) {
         ) {
             Icon(if (isRunning) Icons.Filled.Stop else Icons.Filled.PlayArrow, null)
             Spacer(Modifier.width(6.dp))
-            Text(if (isRunning) "終了" else if (busy) "準備中" else "プレイ")
+            Text(if (isRunning) tr("終了") else if (busy) tr("準備中") else tr("プレイ"))
         }
     }
 }

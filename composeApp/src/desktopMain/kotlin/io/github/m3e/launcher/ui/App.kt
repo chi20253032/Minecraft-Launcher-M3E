@@ -1,5 +1,7 @@
 package io.github.m3e.launcher.ui
 
+import io.github.m3e.launcher.i18n.tr
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -58,7 +60,7 @@ fun App(state: AppState) {
                                 selected = state.destination == item.dest,
                                 onClick = { state.destination = item.dest; if (item.dest == Destination.INSTANCES) state.openInstanceId = null },
                                 icon = { Icon(item.icon, null) },
-                                label = { Text(item.label) },
+                                label = { Text(tr(item.label)) },
                                 railExpanded = false,
                             )
                         }

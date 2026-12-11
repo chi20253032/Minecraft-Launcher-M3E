@@ -1,5 +1,7 @@
 package io.github.m3e.launcher.core
 
+import io.github.m3e.launcher.i18n.tr
+
 import io.github.m3e.launcher.api.MojangApi
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body

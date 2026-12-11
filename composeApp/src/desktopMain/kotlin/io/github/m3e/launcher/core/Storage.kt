@@ -16,7 +16,13 @@ import java.nio.file.attribute.PosixFilePermission
  *   root/versions, libraries, assets, runtimes      (shared game files)
  *   root/instances/<id>/instance.json, minecraft/    (per-instance game dir)
  */
-class Storage(val root: File = File(System.getenv("M3E_LAUNCHER_HOME") ?: File(Platform.dataHome, "M3ELauncher").path)) {
+class Storage(
+    val root: File = File(System.getenv("M3E_LAUNCHER_HOME") ?: File(Platform.dataHome, "M3ELauncher").path),
+    secretStore: SecretStore? = null,
+) {
+    /** Where account tokens live (OS keychain when available). */
+    val secrets: SecretStore by lazy { secretStore ?: SecretStore.forPlatform(root) }
+
     val versions = File(root, "versions")
     val libraries = File(root, "libraries")
     val assets = File(root, "assets")
@@ -35,8 +41,28 @@ class Storage(val root: File = File(System.getenv("M3E_LAUNCHER_HOME") ?: File(P
     )
     fun saveSettings(s: Settings) = write(File(root, "settings.json"), Settings.serializer(), s, secret = true)
 
-    fun loadAccounts(): List<Account> = read(File(root, "accounts.json"), ListSerializer(Account.serializer())) ?: emptyList()
-    fun saveAccounts(list: List<Account>) = write(File(root, "accounts.json"), ListSerializer(Account.serializer()), list, secret = true)
+    /** Profiles come from accounts.json; tokens come from [secrets]. Older files that still hold tokens are migrated. */
+    fun loadAccounts(): List<Account> {
+        val stored = read(File(root, "accounts.json"), ListSerializer(Account.serializer())) ?: return emptyList()
+        val loaded = stored.map { a ->
+            if (a.refreshToken.isNotEmpty()) a
+            else secrets.get(a.uuid)?.let { raw -> runCatching { AppJson.decodeFromString(Tokens.serializer(), raw) }.getOrNull() }
+                ?.let { t -> a.copy(refreshToken = t.refreshToken, accessToken = t.accessToken, accessTokenExpiresAt = t.accessTokenExpiresAt) } ?: a
+        }
+        if (stored.any { it.refreshToken.isNotEmpty() }) saveAccounts(loaded)
+        return loaded
+    }
+
+    fun saveAccounts(list: List<Account>) {
+        val previous = read(File(root, "accounts.json"), ListSerializer(Account.serializer())).orEmpty().map { it.uuid }
+        for (a in list) secrets.put(a.uuid, AppJson.encodeToString(Tokens.serializer(), Tokens(a.refreshToken, a.accessToken, a.accessTokenExpiresAt)))
+        for (gone in previous - list.map { it.uuid }.toSet()) secrets.delete(gone)
+        val profilesOnly = list.map { it.copy(refreshToken = "", accessToken = "", accessTokenExpiresAt = 0) }
+        write(File(root, "accounts.json"), ListSerializer(Account.serializer()), profilesOnly, secret = true)
+    }
+
+    @kotlinx.serialization.Serializable
+    private data class Tokens(val refreshToken: String, val accessToken: String = "", val accessTokenExpiresAt: Long = 0)
 
     fun loadInstances(): List<Instance> = instancesDir.listFiles().orEmpty()
         .mapNotNull { read(File(it, "instance.json"), Instance.serializer()) }

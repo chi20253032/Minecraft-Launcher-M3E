@@ -1,5 +1,7 @@
 package io.github.m3e.launcher.core
 
+import io.github.m3e.launcher.i18n.tr
+
 import io.ktor.client.HttpClient
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
@@ -56,7 +58,7 @@ class Downloader(private val http: HttpClient, private val concurrency: () -> In
             try {
                 fetch(t, onBytes)
                 if (t.sha1 != null && !t.sha1.equals(t.target.sha1(), ignoreCase = true)) {
-                    t.target.delete(); throw IllegalStateException("SHA-1 不一致: ${t.target.name}")
+                    t.target.delete(); throw IllegalStateException(tr("SHA-1 不一致: {0}", t.target.name))
                 }
                 if (t.executable) t.target.setExecutable(true)
                 return
@@ -65,7 +67,7 @@ class Downloader(private val http: HttpClient, private val concurrency: () -> In
                 kotlinx.coroutines.delay(500L * (attempt + 1))
             }
         }
-        throw IllegalStateException("ダウンロード失敗: ${t.url} (${last?.message})", last)
+        throw IllegalStateException(tr("ダウンロード失敗: {0} ({1})", t.url, last?.message), last)
     }
 
     private suspend fun fetch(t: DownloadTask, onBytes: (Long) -> Unit) {

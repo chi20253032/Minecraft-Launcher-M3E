@@ -1,5 +1,7 @@
 package io.github.m3e.launcher.ui
 
+import io.github.m3e.launcher.i18n.tr
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -40,10 +43,15 @@ fun SettingsScreen(state: AppState) {
     val s = state.settings
     var memory by remember { mutableStateOf(s.defaultMemoryMb.toFloat()) }
     Column(Modifier.width(640.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        ScreenTitle("設定")
+        ScreenTitle(tr("設定"))
 
-        Text("外観", style = MaterialTheme.typography.titleLarge)
-        ConnectedChoice(listOf<Boolean?>(null, false, true), s.darkTheme, { when (it) { null -> "システム"; false -> "ライト"; true -> "ダーク" } },
+        Text(tr("外観"), style = MaterialTheme.typography.titleLarge)
+        Text(tr("言語"), style = MaterialTheme.typography.labelLarge)
+        ConnectedChoice(listOf<String?>(null) + io.github.m3e.launcher.i18n.I18n.supported.map { it.first }, s.language,
+            { code -> if (code == null) tr("システム") else io.github.m3e.launcher.i18n.I18n.supported.first { it.first == code }.second },
+            { v -> state.updateSettings { it.copy(language = v) } })
+        Text(tr("テーマ"), style = MaterialTheme.typography.labelLarge)
+        ConnectedChoice(listOf<Boolean?>(null, false, true), s.darkTheme, { when (it) { null -> tr("システム"); false -> tr("ライト"); true -> tr("ダーク") } },
             { v -> state.updateSettings { it.copy(darkTheme = v) } })
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             seeds.forEach { c ->
@@ -54,29 +62,40 @@ fun SettingsScreen(state: AppState) {
             }
         }
 
-        Text("ゲーム", style = MaterialTheme.typography.titleLarge)
-        Text("既定のメモリ: ${memory.toInt()} MB")
+        Text(tr("ゲーム"), style = MaterialTheme.typography.titleLarge)
+        Text(tr("既定のメモリ: {0} MB", memory.toInt()))
         Slider(memory, { memory = (it / 512).toInt() * 512f }, valueRange = 1024f..32768f,
             onValueChangeFinished = { state.updateSettings { it.copy(defaultMemoryMb = memory.toInt()) } })
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            NumberField("ウィンドウ幅", s.windowWidth) { v -> state.updateSettings { it.copy(windowWidth = v) } }
-            NumberField("ウィンドウ高さ", s.windowHeight) { v -> state.updateSettings { it.copy(windowHeight = v) } }
-            NumberField("同時ダウンロード数", s.maxConcurrentDownloads) { v -> state.updateSettings { it.copy(maxConcurrentDownloads = v.coerceIn(1, 64)) } }
+            NumberField(tr("ウィンドウ幅"), s.windowWidth) { v -> state.updateSettings { it.copy(windowWidth = v) } }
+            NumberField(tr("ウィンドウ高さ"), s.windowHeight) { v -> state.updateSettings { it.copy(windowHeight = v) } }
+            NumberField(tr("同時ダウンロード数"), s.maxConcurrentDownloads) { v -> state.updateSettings { it.copy(maxConcurrentDownloads = v.coerceIn(1, 64)) } }
         }
 
-        Text("API 設定", style = MaterialTheme.typography.titleLarge)
-        Text("Microsoft ログインには、Azure に登録し Mojang に Minecraft API の利用を承認されたアプリのクライアント ID が必要です。",
+        Text(tr("API 設定"), style = MaterialTheme.typography.titleLarge)
+        Text(tr("Microsoft ログインには、Azure に登録し Mojang に Minecraft API の利用を承認されたアプリのクライアント ID が必要です。"),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(s.msaClientId, { v -> state.updateSettings { it.copy(msaClientId = v.trim()) } }, Modifier.fillMaxWidth(),
-            label = { Text("Azure アプリ (クライアント) ID") }, singleLine = true)
-        Text("CurseForge の検索・ダウンロードには console.curseforge.com で発行した API キーが必要です。",
+            label = { Text(tr("Azure アプリ (クライアント) ID")) }, singleLine = true)
+        Text(tr("CurseForge の検索・ダウンロードには console.curseforge.com で発行した API キーが必要です。"),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(s.curseForgeApiKey, { v -> state.updateSettings { it.copy(curseForgeApiKey = v.trim()) } }, Modifier.fillMaxWidth(),
-            label = { Text("CurseForge API キー") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+            label = { Text(tr("CurseForge API キー")) }, singleLine = true, visualTransformation = PasswordVisualTransformation())
 
-        Text("データ", style = MaterialTheme.typography.titleLarge)
+        Text(tr("アップデート"), style = MaterialTheme.typography.titleLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text(tr("現在のバージョン: {0}", io.github.m3e.launcher.core.Updater.currentVersion))
+            OutlinedButton(onClick = { state.checkForAppUpdate(manual = true) }) { Text(tr("アップデートを確認")) }
+        }
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            androidx.compose.material3.Switch(s.autoCheckUpdates, { v -> state.updateSettings { it.copy(autoCheckUpdates = v) } })
+            Text(tr("起動時にアップデートを確認"), Modifier.padding(start = 12.dp))
+        }
+
+        Text(tr("データ"), style = MaterialTheme.typography.titleLarge)
+        Text(tr("ログイン情報の保存先: {0}", state.storage.secrets.name), style = MaterialTheme.typography.bodySmall)
         Text(state.storage.root.path, style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = { Platform.openFolder(state.storage.root) }) { Text("データフォルダを開く") }
+        OutlinedButton(onClick = { Platform.openFolder(state.storage.root) }) { Text(tr("データフォルダを開く")) }
     }
 }
 

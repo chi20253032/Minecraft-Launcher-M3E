@@ -1,5 +1,7 @@
 package io.github.m3e.launcher.core
 
+import io.github.m3e.launcher.i18n.tr
+
 import io.github.m3e.launcher.api.ApiException
 import io.github.m3e.launcher.api.ContentKind
 import io.github.m3e.launcher.api.CurseForgeApi
@@ -69,7 +71,7 @@ class ModManager(
             presentProjects += f.provider to f.projectId
             for (dep in f.dependencies) {
                 if (dep.incompatible) {
-                    if (idx.values.any { it.projectId == dep.projectId }) warnings += "$t は導入済みの Mod (${dep.projectId}) と互換性がありません"
+                    if (idx.values.any { it.projectId == dep.projectId }) warnings += tr("{0} は導入済みの Mod ({1}) と互換性がありません", t, dep.projectId)
                     continue
                 }
                 if (!dep.required || (f.provider to dep.projectId) in presentProjects) continue
@@ -77,7 +79,7 @@ class ModManager(
                 val depFile = (if (dep.versionId != null && p is ModrinthApi) p.version(dep.versionId) else null)
                     ?: p.versions(dep.projectId, inst.mcVersion, inst.loader, ContentKind.MOD).firstOrNull()
                 val depTitle = p.project(dep.projectId)?.title ?: dep.projectId
-                if (depFile == null) warnings += "$t の前提 Mod「$depTitle」に対応するバージョンが見つかりません"
+                if (depFile == null) warnings += tr("{0} の前提 Mod「{1}」に対応するバージョンが見つかりません", t, depTitle)
                 else queue += depFile to depTitle
             }
             if (f.url == null) { manual += f; continue }

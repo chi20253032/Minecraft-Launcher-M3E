@@ -7,6 +7,8 @@ plugins {
     alias(libs.plugins.kotlinSerialization)
 }
 
+val appVersion = providers.gradleProperty("appVersion").get()
+
 kotlin {
     jvmToolchain(21)
     jvm("desktop")
@@ -49,13 +51,22 @@ kotlin {
 compose.desktop {
     application {
         mainClass = "io.github.m3e.launcher.MainKt"
-        jvmArgs += listOf("-Dfile.encoding=UTF-8")
+        jvmArgs += listOf("-Dfile.encoding=UTF-8", "-Dm3e.version=$appVersion")
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "M3E Launcher"
-            packageVersion = "1.0.0"
+            packageVersion = appVersion
             description = "Material 3 Expressive Minecraft launcher"
             modules("java.net.http", "jdk.crypto.ec", "java.sql")
+            windows {
+                menu = true
+                shortcut = true
+                perUserInstall = true
+                // Fixed so that newer MSIs upgrade the installed version in place.
+                upgradeUuid = "6f1c2f0e-5b7a-4d3e-9a51-3c2b8e0d4a17"
+            }
+            macOS { bundleID = "io.github.m3e.launcher" }
+            linux { shortcut = true }
         }
     }
 }

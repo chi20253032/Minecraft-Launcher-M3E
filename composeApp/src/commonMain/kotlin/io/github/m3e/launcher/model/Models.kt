@@ -58,7 +58,9 @@ data class Settings(
     val darkTheme: Boolean? = null,
     val seedColor: Long = 0xFF3F7D3A,
     val selectedAccount: String? = null,
-    val language: String = "ja",
+    /** null = follow the OS language. */
+    val language: String? = null,
+    val autoCheckUpdates: Boolean = true,
 )
 
 /** Mod metadata stored next to installed files (mods/.m3e/<file>.json). */

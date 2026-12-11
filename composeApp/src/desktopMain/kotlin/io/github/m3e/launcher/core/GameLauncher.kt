@@ -1,5 +1,7 @@
 package io.github.m3e.launcher.core
 
+import io.github.m3e.launcher.i18n.tr
+
 import io.github.m3e.launcher.api.USER_AGENT
 import io.github.m3e.launcher.model.Account
 import io.github.m3e.launcher.model.Instance

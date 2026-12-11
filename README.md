@@ -8,6 +8,9 @@ Kotlin Multiplatform と Compose Multiplatform で作った、**Material 3 Expre
 - Modrinth / CurseForge での検索・依存関係の自動解決・更新チェック・有効/無効の切り替え
 - Modpack: `.mrpack` と CurseForge zip の読み込み、`.mrpack` の書き出し
 - 他ランチャーからの引き継ぎ: 公式ランチャー / Prism Launcher / MultiMC / CurseForge App / Modrinth App / ATLauncher / GDLauncher
+- 日本語 / English の切り替え、GitHub Releases を使ったアプリの自動アップデート
+
+**初めての方は [docs/SETUP.md](docs/SETUP.md) を見てください** (Azure の登録手順、Mojang への申請、動作確認の手順)。
 
 ## 必要なもの
 
@@ -27,6 +30,10 @@ Kotlin Multiplatform と Compose Multiplatform で作った、**Material 3 Expre
 ./gradlew :composeApp:packageDistributionForCurrentOS  # インストーラ (msi / dmg / deb) を作成
 ```
 
+リリース: `v1.2.3` のようなタグを push すると、`.github/workflows/release.yml` が3つの OS のインストーラを GitHub Release に公開します。アプリのバージョンは `gradle.properties` の `appVersion` (リリース時はタグ) で決まります。
+
+翻訳: コード中の日本語がキーになっています (`tr("…{0}…", 値)`)。英語は `commonMain/.../i18n/En.kt` にあります。日本語の文字列を追加したら En.kt に英語を追加してください。漏れがあるとテスト (`FeaturesTest.englishCoversAllKeys`) が失敗します。
+
 画面のスクリーンショット: `M3E_SCREENSHOT_DIR=/path ./gradlew :composeApp:desktopTest --tests '*ScreenshotTest*'`
 
 ## 構成
@@ -42,7 +49,7 @@ composeApp/src/
 
 ## セキュリティと規約について
 
-- refresh token は `accounts.json` に保存します。ファイルの権限は所有者だけに制限しますが、OS のキーチェーンには保存しません。
+- ログイン情報 (トークン) は OS の保存領域に保存します: macOS はキーチェーン、Linux は Secret Service (`secret-tool`)、Windows は DPAPI で暗号化したファイル。どれも使えない場合だけ、所有者だけが読めるファイルに保存します。保存先は設定画面で確認できます。
 - 他のランチャーからは、ログイン情報 (`launcher_accounts.json` など) を引き継ぎません。
 - 作者がサードパーティ配布を許可していない CurseForge の Mod は自動でダウンロードせず、ブラウザで配布ページを開きます。
 - Minecraft は Mojang Studios / Microsoft の商標です。本プロジェクトは非公式であり、Mojang・Microsoft とは関係ありません。

@@ -31,7 +31,7 @@ class ScreenshotTest {
         val state = AppState(CoroutineScope(SupervisorJob() + Dispatchers.Default), storage)
         for ((dest, dark) in listOf(Destination.HOME to false, Destination.INSTANCES to false, Destination.ACCOUNTS to true, Destination.SETTINGS to false)) {
             state.destination = dest
-            state.updateSettings { it.copy(darkTheme = dark) }
+            state.updateSettings { it.copy(darkTheme = dark, language = System.getenv("M3E_SCREENSHOT_LANG")) }
             val scene = ImageComposeScene(1280, 800, Density(1f)) { App(state) }
             repeat(3) { i -> scene.render(i * 1_000_000_000L) }
             val img = scene.render(4_000_000_000L)

@@ -1,5 +1,7 @@
 package io.github.m3e.launcher.core
 
+import io.github.m3e.launcher.i18n.tr
+
 import io.github.m3e.launcher.model.AppJson
 import io.github.m3e.launcher.model.Instance
 import io.github.m3e.launcher.model.LoaderType
@@ -11,9 +13,11 @@ import java.io.File
 import java.nio.file.Files
 import java.sql.DriverManager
 
-enum class SourceLauncher(val label: String) {
+enum class SourceLauncher(val labelKey: String) {
     OFFICIAL("公式ランチャー"), PRISM("Prism Launcher"), MULTIMC("MultiMC"), CURSEFORGE("CurseForge App"),
-    MODRINTH("Modrinth App"), ATLAUNCHER("ATLauncher"), GDLAUNCHER("GDLauncher"),
+    MODRINTH("Modrinth App"), ATLAUNCHER("ATLauncher"), GDLAUNCHER("GDLauncher");
+
+    val label: String get() = tr(labelKey)
 }
 
 data class ImportCandidate(
@@ -76,7 +80,7 @@ class Importer(private val storage: Storage) {
             }
             val (loader, lv) = detectLoaderFromVersionId(last)
             val gameDir = p.str("gameDir")?.let(::File) ?: root
-            val name = p.str("name")?.takeIf { it.isNotBlank() } ?: when (p.str("type")) { "latest-release" -> "最新リリース"; "latest-snapshot" -> "最新スナップショット"; else -> last }
+            val name = p.str("name")?.takeIf { it.isNotBlank() } ?: when (p.str("type")) { "latest-release" -> tr("最新リリース"); "latest-snapshot" -> tr("最新スナップショット"); else -> last }
             candidate(SourceLauncher.OFFICIAL, name, mc, loader, lv, gameDir)
         }
     }
@@ -170,9 +174,9 @@ class Importer(private val storage: Storage) {
 
     /** Copies (or symlinks) the game directory into a new instance. */
     suspend fun import(c: ImportCandidate, mcVersionOverride: String?, link: Boolean): Instance = withContext(Dispatchers.IO) {
-        val mc = mcVersionOverride ?: c.mcVersion ?: error("Minecraft のバージョンを指定してください")
+        val mc = mcVersionOverride ?: c.mcVersion ?: error(tr("Minecraft のバージョンを指定してください"))
         val inst = Instance(storage.newInstanceId(c.name), c.name, mc, c.loader, c.loaderVersion,
-            createdAt = System.currentTimeMillis(), importedFrom = c.source.label)
+            createdAt = System.currentTimeMillis(), importedFrom = c.source.labelKey)
         storage.saveInstance(inst)
         val target = File(storage.instanceDir(inst.id), "minecraft")
         target.deleteRecursively()

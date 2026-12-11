@@ -1,5 +1,7 @@
 package io.github.m3e.launcher.api
 
+import io.github.m3e.launcher.i18n.tr
+
 import io.github.m3e.launcher.model.LoaderType
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -20,12 +22,14 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-enum class ContentKind(val modrinth: String, val curseForgeClass: Int, val folder: String, val label: String) {
+enum class ContentKind(val modrinth: String, val curseForgeClass: Int, val folder: String, val labelKey: String) {
     MOD("mod", 6, "mods", "Mod"),
     MODPACK("modpack", 4471, "", "Modpack"),
     RESOURCEPACK("resourcepack", 12, "resourcepacks", "リソースパック"),
     SHADER("shader", 6552, "shaderpacks", "シェーダー"),
-    DATAPACK("datapack", 6945, "datapacks", "データパック"),
+    DATAPACK("datapack", 6945, "datapacks", "データパック");
+
+    val label: String get() = tr(labelKey)
 }
 
 data class ProjectHit(
@@ -200,7 +204,7 @@ class CurseForgeApi(private val http: HttpClient, private val apiKey: String) : 
     @Serializable data class CfDep(val modId: Long, val relationType: Int)
 
     private fun HttpRequestBuilder.auth() {
-        if (apiKey.isBlank()) throw ApiException("CurseForge API キーが未設定です。設定画面で入力してください")
+        if (apiKey.isBlank()) throw ApiException(tr("CurseForge API キーが未設定です。設定画面で入力してください"))
         header("x-api-key", apiKey)
     }
 

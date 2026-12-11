@@ -1,5 +1,7 @@
 package io.github.m3e.launcher.api
 
+import io.github.m3e.launcher.i18n.tr
+
 import io.github.m3e.launcher.model.LoaderType
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -32,7 +34,7 @@ class LoaderMeta(private val http: HttpClient) {
 
     private suspend fun mavenVersions(url: String): List<String> {
         val res = http.get(url)
-        if (!res.status.isSuccess()) throw ApiException("Maven メタデータの取得に失敗しました: $url")
+        if (!res.status.isSuccess()) throw ApiException(tr("Maven メタデータの取得に失敗しました: {0}", url))
         return Regex("<version>([^<]+)</version>").findAll(res.bodyAsText()).map { it.groupValues[1] }.toList()
     }
 
@@ -44,7 +46,7 @@ class LoaderMeta(private val http: HttpClient) {
             else -> error("profileJson is only for Fabric/Quilt")
         }
         val res = http.get(url)
-        if (!res.status.isSuccess()) throw ApiException("${loader.displayName} のプロファイル取得に失敗しました")
+        if (!res.status.isSuccess()) throw ApiException(tr("{0} のプロファイル取得に失敗しました", loader.displayName))
         return res.body()
     }
 

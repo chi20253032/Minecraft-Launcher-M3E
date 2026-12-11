@@ -1,5 +1,7 @@
 package io.github.m3e.launcher.ui
 
+import io.github.m3e.launcher.i18n.tr
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,15 +45,15 @@ import io.github.m3e.launcher.core.Platform
 @Composable
 fun AccountsScreen(state: AppState) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        ScreenTitle("アカウント", "Microsoft アカウントで公式にログインします") {
+        ScreenTitle(tr("アカウント"), tr("Microsoft アカウントで公式にログインします")) {
             Button(onClick = state::startLogin, enabled = state.deviceCode == null && !state.progress.containsKey("login"), shapes = ButtonDefaults.shapes()) {
-                Icon(Icons.Outlined.Login, null); Spacer(Modifier.width(8.dp)); Text("Microsoft でログイン")
+                Icon(Icons.Outlined.Login, null); Spacer(Modifier.width(8.dp)); Text(tr("Microsoft でログイン"))
             }
         }
         if (state.settings.msaClientId.isBlank()) Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer), shape = MaterialTheme.shapes.large) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Azure アプリのクライアント ID が未設定です。Minecraft API の利用が承認されたクライアント ID を設定してください。", Modifier.weight(1f))
-                TextButton(onClick = { state.destination = Destination.SETTINGS }) { Text("設定を開く") }
+                Text(tr("Azure アプリのクライアント ID が未設定です。Minecraft API の利用が承認されたクライアント ID を設定してください。"), Modifier.weight(1f))
+                TextButton(onClick = { state.destination = Destination.SETTINGS }) { Text(tr("設定を開く")) }
             }
         }
         state.accounts.forEach { a ->
@@ -68,37 +70,37 @@ fun AccountsScreen(state: AppState) {
                         Text(a.name, style = MaterialTheme.typography.titleLarge)
                         Text(a.uuid, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (selected) Icon(Icons.Outlined.CheckCircle, "選択中", tint = MaterialTheme.colorScheme.primary)
-                    IconButton(onClick = { state.removeAccount(a) }) { Icon(Icons.Outlined.Delete, "ログアウト") }
+                    if (selected) Icon(Icons.Outlined.CheckCircle, tr("選択中"), tint = MaterialTheme.colorScheme.primary)
+                    IconButton(onClick = { state.removeAccount(a) }) { Icon(Icons.Outlined.Delete, tr("ログアウト")) }
                 }
             }
         }
-        if (state.accounts.isEmpty()) Text("ログインしているアカウントはありません", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (state.accounts.isEmpty()) Text(tr("ログインしているアカウントはありません"), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 
     state.deviceCode?.let { code ->
         val clipboard = LocalClipboardManager.current
         AlertDialog(
             onDismissRequest = {},
-            title = { Text("Microsoft でサインイン") },
+            title = { Text(tr("Microsoft でサインイン")) },
             text = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Text("ブラウザで ${code.verificationUri} を開き、次のコードを入力してください。")
+                    Text(tr("ブラウザで {0} を開き、次のコードを入力してください。", code.verificationUri))
                     SelectionContainer {
                         Text(code.userCode, fontSize = 40.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, letterSpacing = 6.sp,
                             color = MaterialTheme.colorScheme.primary)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledTonalButton(onClick = { clipboard.setText(AnnotatedString(code.userCode)) }) {
-                            Icon(Icons.Outlined.ContentCopy, null); Spacer(Modifier.width(6.dp)); Text("コピー")
+                            Icon(Icons.Outlined.ContentCopy, null); Spacer(Modifier.width(6.dp)); Text(tr("コピー"))
                         }
-                        Button(onClick = { clipboard.setText(AnnotatedString(code.userCode)); Platform.openInBrowser(code.verificationUri) }) { Text("コピーしてブラウザを開く") }
+                        Button(onClick = { clipboard.setText(AnnotatedString(code.userCode)); Platform.openInBrowser(code.verificationUri) }) { Text(tr("コピーしてブラウザを開く")) }
                     }
                     ContainedLoadingIndicator(Modifier.size(64.dp))
-                    Text("サインインの完了を待っています…", style = MaterialTheme.typography.bodySmall)
+                    Text(tr("サインインの完了を待っています…"), style = MaterialTheme.typography.bodySmall)
                 }
             },
-            confirmButton = { TextButton(onClick = state::cancelLogin) { Text("キャンセル") } },
+            confirmButton = { TextButton(onClick = state::cancelLogin) { Text(tr("キャンセル")) } },
         )
     }
 }

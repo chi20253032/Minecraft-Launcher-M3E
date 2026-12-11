@@ -1,5 +1,7 @@
 package io.github.m3e.launcher.api
 
+import io.github.m3e.launcher.i18n.tr
+
 import io.github.m3e.launcher.model.Account
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -71,7 +73,7 @@ class MicrosoftAuth(private val http: HttpClient, private val clientId: String) 
             append("client_id", clientId)
             append("scope", scope)
         })
-        if (!res.status.isSuccess()) throw ApiException("デバイスコードの取得に失敗しました: ${res.status}", res.status.value)
+        if (!res.status.isSuccess()) throw ApiException(tr("デバイスコードの取得に失敗しました: {0}", res.status), res.status.value)
         return res.body()
     }
 
@@ -90,12 +92,12 @@ class MicrosoftAuth(private val http: HttpClient, private val clientId: String) 
                 null -> return loginWithMsToken(token.accessToken!!, token.refreshToken!!)
                 "authorization_pending" -> Unit
                 "slow_down" -> interval += 5000
-                "authorization_declined" -> throw ApiException("サインインがキャンセルされました")
-                "expired_token" -> throw ApiException("コードの有効期限が切れました。やり直してください")
+                "authorization_declined" -> throw ApiException(tr("サインインがキャンセルされました"))
+                "expired_token" -> throw ApiException(tr("コードの有効期限が切れました。やり直してください"))
                 else -> throw ApiException(token.errorDescription ?: token.error)
             }
         }
-        throw ApiException("コードの有効期限が切れました。やり直してください")
+        throw ApiException(tr("コードの有効期限が切れました。やり直してください"))
     }
 
     /** Refreshes the Minecraft access token if it is about to expire. */
@@ -108,7 +110,7 @@ class MicrosoftAuth(private val http: HttpClient, private val clientId: String) 
             append("refresh_token", account.refreshToken)
             append("scope", scope)
         }).body()
-        if (token.error != null) throw ApiException("再ログインが必要です (${token.error})")
+        if (token.error != null) throw ApiException(tr("再ログインが必要です ({0})", token.error))
         return loginWithMsToken(token.accessToken!!, token.refreshToken ?: account.refreshToken)
     }
 
@@ -126,7 +128,7 @@ class MicrosoftAuth(private val http: HttpClient, private val clientId: String) 
                 put("TokenType", "JWT")
             })
         }
-        if (!xbl.status.isSuccess()) throw ApiException("Xbox Live 認証に失敗しました: ${xbl.status}")
+        if (!xbl.status.isSuccess()) throw ApiException(tr("Xbox Live 認証に失敗しました: {0}", xbl.status))
         val xblJson = xbl.body<JsonObject>()
         val xblToken = xblJson["Token"]!!.jsonPrimitive.content
         val uhs = xblJson["DisplayClaims"]!!.jsonObject["xui"]!!.jsonArray[0].jsonObject["uhs"]!!.jsonPrimitive.content
@@ -155,18 +157,18 @@ class MicrosoftAuth(private val http: HttpClient, private val clientId: String) 
             contentType(ContentType.Application.Json)
             setBody(buildJsonObject { put("identityToken", "XBL3.0 x=$uhs;$xstsToken") })
         }
-        if (mc.status.value == 403) throw ApiException("この Azure アプリは Minecraft API の利用が承認されていません (403)。Mojang の申請フォームから承認を受けてください")
-        if (!mc.status.isSuccess()) throw ApiException("Minecraft へのログインに失敗しました: ${mc.status}")
+        if (mc.status.value == 403) throw ApiException(tr("この Azure アプリは Minecraft API の利用が承認されていません (403)。Mojang の申請フォームから承認を受けてください"))
+        if (!mc.status.isSuccess()) throw ApiException(tr("Minecraft へのログインに失敗しました: {0}", mc.status))
         val login = mc.body<McLogin>()
 
         // 4. Ownership check (entitlements). Game Pass owners also receive entitlements.
         val ent = http.get("https://api.minecraftservices.com/entitlements/mcstore") { bearerAuth(login.accessToken) }.body<JsonObject>()
         val items = ent["items"]?.jsonArray.orEmpty()
-        if (items.isEmpty()) throw ApiException("このアカウントは Minecraft: Java Edition を所有していません。購入後に再度お試しください")
+        if (items.isEmpty()) throw ApiException(tr("このアカウントは Minecraft: Java Edition を所有していません。購入後に再度お試しください"))
 
         // 5. Profile
         val profRes = http.get("https://api.minecraftservices.com/minecraft/profile") { bearerAuth(login.accessToken) }
-        if (profRes.status.value == 404) throw ApiException("Minecraft のプロフィールがありません。公式サイトでプレイヤー名を作成してください")
+        if (profRes.status.value == 404) throw ApiException(tr("Minecraft のプロフィールがありません。公式サイトでプレイヤー名を作成してください"))
         val profile = profRes.body<McProfile>()
         return Account(
             uuid = profile.id,
@@ -179,16 +181,16 @@ class MicrosoftAuth(private val http: HttpClient, private val clientId: String) 
     }
 
     private fun requireClientId() {
-        if (clientId.isBlank()) throw ApiException("Azure アプリのクライアント ID が未設定です。設定画面で入力してください")
+        if (clientId.isBlank()) throw ApiException(tr("Azure アプリのクライアント ID が未設定です。設定画面で入力してください"))
     }
 
     companion object {
         fun xstsErrorMessage(code: Long?): String = when (code) {
-            2148916233 -> "このMicrosoftアカウントには Xbox アカウントがありません。xbox.com でプロフィールを作成してください"
-            2148916235 -> "お住まいの地域では Xbox Live を利用できません"
-            2148916236, 2148916237 -> "成人確認が必要です (韓国の規制)"
-            2148916238 -> "未成年のアカウントです。保護者がファミリーグループに追加する必要があります"
-            else -> "XSTS 認証に失敗しました (XErr=$code)"
+            2148916233 -> tr("このMicrosoftアカウントには Xbox アカウントがありません。xbox.com でプロフィールを作成してください")
+            2148916235 -> tr("お住まいの地域では Xbox Live を利用できません")
+            2148916236, 2148916237 -> tr("成人確認が必要です (韓国の規制)")
+            2148916238 -> tr("未成年のアカウントです。保護者がファミリーグループに追加する必要があります")
+            else -> tr("XSTS 認証に失敗しました (XErr={0})", code)
         }
     }
 }
