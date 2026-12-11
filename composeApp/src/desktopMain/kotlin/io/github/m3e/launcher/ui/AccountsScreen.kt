@@ -81,6 +81,9 @@ fun AccountsScreen(state: AppState) {
             text = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     Text(tr("ブラウザで {0} を開き、次のコードを入力してください。", code.verificationUri))
+                    if (state.preferredAuthMethod == io.github.m3e.launcher.api.AuthMethod.COMPAT)
+                        Text(tr("互換ログインのため、サインイン画面には「Minecraft for Nintendo Switch」と表示されます。"),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     SelectionContainer {
                         Text(code.userCode, fontSize = 40.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, letterSpacing = 6.sp,
                             color = MaterialTheme.colorScheme.primary)

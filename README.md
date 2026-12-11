@@ -3,6 +3,7 @@
 Kotlin Multiplatform と Compose Multiplatform で作った、**Material 3 Expressive** の UI を持つ Minecraft: Java Edition ランチャーです。
 
 - Microsoft アカウントの正規 OAuth フロー (MSA → Xbox Live → XSTS → Minecraft Services) と、ゲーム所有確認 (entitlements)
+  - Azure アプリを用意できない人向けに、同意したうえで使える「互換ログイン」もあります (Switch 版のクライアント ID を使用。Microsoft の非公認。詳しくは docs/SETUP.md)
 - Mojang 公式の配布元から本体・ライブラリ・アセット・Java ランタイムを取得 (SHA-1 で検証)
 - Fabric / Quilt / Forge / NeoForge
 - Modrinth / CurseForge での検索・依存関係の自動解決・更新チェック・有効/無効の切り替え

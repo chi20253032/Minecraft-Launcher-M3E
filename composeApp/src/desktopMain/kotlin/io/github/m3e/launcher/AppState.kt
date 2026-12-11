@@ -12,6 +12,7 @@ import io.github.m3e.launcher.api.ContentKind
 import io.github.m3e.launcher.api.CurseForgeApi
 import io.github.m3e.launcher.api.DeviceCode
 import io.github.m3e.launcher.api.LoaderMeta
+import io.github.m3e.launcher.api.AuthMethod
 import io.github.m3e.launcher.api.MicrosoftAuth
 import io.github.m3e.launcher.api.MojangApi
 import io.github.m3e.launcher.api.ModrinthApi
@@ -82,7 +83,14 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
     var appUpdate by mutableStateOf<io.github.m3e.launcher.core.AppUpdate?>(null); private set
 
     /** Microsoft sign-in (and therefore playing) needs an approved Azure client ID. */
-    val loginAvailable: Boolean get() = settings.msaClientId.isNotBlank()
+    val loginAvailable: Boolean get() = settings.msaClientId.isNotBlank() || settings.compatLoginAccepted
+
+    /** Own Azure app when configured, otherwise the opt-in compatibility login. */
+    val preferredAuthMethod: AuthMethod get() = if (settings.msaClientId.isNotBlank()) AuthMethod.AZURE else AuthMethod.COMPAT
+
+    private fun auth(method: AuthMethod) = MicrosoftAuth(http, settings.msaClientId, method)
+
+    fun setCompatLogin(accepted: Boolean) = updateSettings { it.copy(compatLoginAccepted = accepted) }
 
     val selectedAccount: Account? get() = accounts.firstOrNull { it.uuid == settings.selectedAccount } ?: accounts.firstOrNull()
 
@@ -137,7 +145,8 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
     fun startLogin() {
         loginJob?.cancel()
         loginJob = guarded("login") {
-            val auth = MicrosoftAuth(http, settings.msaClientId)
+            if (!loginAvailable) throw io.github.m3e.launcher.api.ApiException(tr("Azure アプリのクライアント ID が未設定です。設定画面で入力してください"))
+            val auth = auth(preferredAuthMethod)
             val code = auth.requestDeviceCode()
             deviceCode = code
             try {
@@ -186,7 +195,8 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
         val account = selectedAccount ?: run { notify(tr("先に Microsoft アカウントでログインしてください")); destination = Destination.ACCOUNTS; return }
         guarded(inst.id) {
             progress[inst.id] = Progress(tr("アカウントを確認中"))
-            val fresh = MicrosoftAuth(http, settings.msaClientId).ensureFresh(account)
+            val method = runCatching { AuthMethod.valueOf(account.authMethod) }.getOrDefault(AuthMethod.AZURE)
+            val fresh = auth(method).ensureFresh(account)
             if (fresh !== account) saveAccount(fresh)
             val (installed, version) = installer.install(inst) { progress[inst.id] = it }
             val updated = installed.copy(lastPlayed = System.currentTimeMillis())

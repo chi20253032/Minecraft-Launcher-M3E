@@ -28,6 +28,8 @@ data class Account(
     val accessToken: String = "",
     val accessTokenExpiresAt: Long = 0,
     val skinUrl: String? = null,
+    /** [io.github.m3e.launcher.api.AuthMethod] name used to sign in; refresh must use the same one. */
+    val authMethod: String = "AZURE",
 )
 
 @Serializable
@@ -61,6 +63,8 @@ data class Settings(
     /** null = follow the OS language. */
     val language: String? = null,
     val autoCheckUpdates: Boolean = true,
+    /** User accepted the risks of the compatibility login (used only when no Azure client ID is set). */
+    val compatLoginAccepted: Boolean = false,
 )
 
 /** Mod metadata stored next to installed files (mods/.m3e/<file>.json). */

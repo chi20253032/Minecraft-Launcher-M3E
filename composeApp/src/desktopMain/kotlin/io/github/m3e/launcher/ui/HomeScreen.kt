@@ -28,6 +28,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -155,9 +159,10 @@ fun PlayButton(state: AppState, inst: Instance, large: Boolean) {
     }
 }
 
-/** Shown while no Azure client ID is configured: explains what works and what sign-in needs. */
+/** Shown while sign-in is unavailable: explains what works and offers the two ways to enable sign-in. */
 @Composable
 fun LoginUnavailableCard(state: AppState) {
+    var consent by remember { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest), shape = MaterialTheme.shapes.large) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(tr("ゲームの起動は現在使えません"), style = MaterialTheme.typography.titleMedium)
@@ -167,7 +172,30 @@ fun LoginUnavailableCard(state: AppState) {
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(onClick = { state.destination = Destination.SETTINGS }) { Text(tr("クライアント ID を設定")) }
+                androidx.compose.material3.OutlinedButton(onClick = { consent = true }) { Text(tr("互換ログインを使う")) }
             }
         }
     }
+    if (consent) CompatLoginConsentDialog(onAccept = { state.setCompatLogin(true); consent = false }, onDismiss = { consent = false })
+}
+
+@Composable
+fun CompatLoginConsentDialog(onAccept: () -> Unit, onDismiss: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("互換ログインについて")) },
+        text = {
+            Column(Modifier.width(520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(tr("互換ログインは、Minecraft for Nintendo Switch のクライアント ID を使ってログインします。いくつかの有名なランチャーも使っている方法ですが、Microsoft がサードパーティのランチャー向けに許可したものではありません。"))
+                Text(tr("・サインイン画面やメールに「Minecraft for Nintendo Switch」と表示されます"))
+                Text(tr("・Microsoft が仕様を変えると、予告なく使えなくなることがあります"))
+                Text(tr("・Microsoft のサービス規約に反する可能性があり、自己責任での利用になります"))
+                Text(tr("・ゲームの所有確認は通常どおり行います。ログイン情報はこのパソコンの中だけに保存します"))
+                Text(tr("Azure アプリのクライアント ID を設定すると、そちらが優先されます。設定画面からいつでも無効にできます。"),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onAccept) { Text(tr("理解して使う")) } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text(tr("キャンセル")) } },
+    )
 }
