@@ -67,7 +67,7 @@ class ModpackManager(
             require(target.path.startsWith(gameDir.canonicalPath)) { tr("不正なパス: {0}", path) }
             DownloadTask(e.arr("downloads")!!.first().jsonPrimitive.content, target, e.obj("hashes")?.str("sha1"))
         }
-        downloader.downloadAll(tr("Modpack のファイル"), tasks, onProgress)
+        downloader.downloadAll(tr("Modpack のファイル"), tasks, onProgress = onProgress)
         extractOverrides(z, listOf("overrides/", "client-overrides/"), gameDir)
         return ModpackImport(inst, emptyList())
     }
@@ -100,7 +100,7 @@ class ModpackManager(
                     DownloadTask(f.url, File(gameDir, "$folder/${f.fileName}"), f.sha1)
                 }
             }
-            downloader.downloadAll(tr("Modpack のファイル"), tasks, onProgress)
+            downloader.downloadAll(tr("Modpack のファイル"), tasks, onProgress = onProgress)
             File(storage.instanceDir(inst.id), "content.json")
                 .writeText(AppJson.encodeToString(MapSerializer(String.serializer(), InstalledContent.serializer()), idx))
         }

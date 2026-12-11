@@ -41,7 +41,7 @@ class JavaManager(private val storage: Storage, private val http: HttpClient, pr
                 "link" -> links += target to v.str("target")!!
             }
         }
-        downloader.downloadAll("Java ($component)", tasks, onProgress)
+        downloader.downloadAll("Java ($component)", tasks, onProgress = onProgress)
         if (Platform.os != Os.WINDOWS) for ((link, target) in links) runCatching {
             link.parentFile.mkdirs(); link.delete()
             Files.createSymbolicLink(link.toPath(), java.nio.file.Paths.get(target))

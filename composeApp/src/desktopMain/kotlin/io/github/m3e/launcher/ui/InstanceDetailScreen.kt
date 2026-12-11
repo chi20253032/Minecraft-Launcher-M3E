@@ -1,5 +1,6 @@
 package io.github.m3e.launcher.ui
 
+import androidx.compose.material.icons.outlined.Build
 import io.github.m3e.launcher.i18n.tr
 
 import androidx.compose.foundation.layout.Arrangement
@@ -86,6 +87,9 @@ fun InstanceDetailScreen(state: AppState, id: String) {
             }
             IconButton(onClick = { state.installOnly(inst) }, enabled = !state.progress.containsKey(inst.id)) {
                 Icon(Icons.Outlined.Download, tr("ログインせずにインストールだけ行う"))
+            }
+            IconButton(onClick = { state.repair(inst) }, enabled = !state.progress.containsKey(inst.id)) {
+                Icon(Icons.Outlined.Build, tr("ファイルを修復"))
             }
             IconButton(onClick = { Platform.openFolder(state.storage.gameDir(inst)) }) { Icon(Icons.Outlined.FolderOpen, tr("フォルダを開く")) }
             IconButton(onClick = { saveFile(tr("Modrinth 形式で書き出し"), "${inst.name}.mrpack")?.let { state.exportMrpack(inst, it) } }) { Icon(Icons.Outlined.Upload, tr("書き出し")) }

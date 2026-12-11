@@ -34,10 +34,14 @@ fun File.sha1(): String = inputStream().use { input ->
 
 class Downloader(private val http: HttpClient, private val concurrency: () -> Int) {
 
-    /** Downloads every task that is missing or fails its SHA-1 check, with retries. */
-    suspend fun downloadAll(stage: String, tasks: List<DownloadTask>, onProgress: (Progress) -> Unit) = coroutineScope {
+    /**
+     * Downloads every task that is missing or fails its check, with retries.
+     * With [verifyHashes] false, existing files are only checked by size (fast relaunch);
+     * downloaded files are always SHA-1 verified.
+     */
+    suspend fun downloadAll(stage: String, tasks: List<DownloadTask>, verifyHashes: Boolean = true, onProgress: (Progress) -> Unit) = coroutineScope {
         val unique = tasks.distinctBy { it.target.absolutePath }
-        val todo = withContext(Dispatchers.IO) { unique.filterNot { isValid(it) } }
+        val todo = withContext(Dispatchers.IO) { unique.filterNot { isValid(it, verifyHashes) } }
         val done = AtomicInteger(0)
         val bytes = AtomicLong(0)
         onProgress(Progress(stage, 0, todo.size))
@@ -53,12 +57,13 @@ class Downloader(private val http: HttpClient, private val concurrency: () -> In
     }
 
     suspend fun download(t: DownloadTask, onBytes: (Long) -> Unit = {}) {
+        if (isValid(t)) return
         var last: Exception? = null
         repeat(4) { attempt ->
             try {
                 fetch(t, onBytes)
                 if (t.sha1 != null && !t.sha1.equals(t.target.sha1(), ignoreCase = true)) {
-                    t.target.delete(); throw IllegalStateException(tr("SHA-1 不一致: {0}", t.target.name))
+                    t.target.delete(); File(t.target.parentFile, t.target.name + ".part").delete(); throw IllegalStateException(tr("SHA-1 不一致: {0}", t.target.name))
                 }
                 if (t.executable) t.target.setExecutable(true)
                 return
@@ -70,13 +75,16 @@ class Downloader(private val http: HttpClient, private val concurrency: () -> In
         throw IllegalStateException(tr("ダウンロード失敗: {0} ({1})", t.url, last?.message), last)
     }
 
+    /** Resumes from an existing ".part" file with an HTTP Range request when the server supports it. */
     private suspend fun fetch(t: DownloadTask, onBytes: (Long) -> Unit) {
         t.target.parentFile.mkdirs()
         val part = File(t.target.parentFile, t.target.name + ".part")
-        http.prepareGet(t.url).execute { res ->
+        val already = if (part.isFile) part.length() else 0L
+        http.prepareGet(t.url) { if (already > 0) headers.append("Range", "bytes=$already-") }.execute { res ->
             if (!res.status.isSuccess()) throw IllegalStateException("HTTP ${res.status.value}")
+            val resumed = already > 0 && res.status.value == 206
             val ch = res.bodyAsChannel()
-            part.outputStream().use { out ->
+            java.io.FileOutputStream(part, resumed).use { out ->
                 val buf = ByteArray(64 * 1024)
                 while (true) {
                     val n = ch.readAvailable(buf)
@@ -89,10 +97,10 @@ class Downloader(private val http: HttpClient, private val concurrency: () -> In
         if (!part.renameTo(t.target)) { t.target.delete(); part.renameTo(t.target) }
     }
 
-    private fun isValid(t: DownloadTask): Boolean {
+    private fun isValid(t: DownloadTask, verifyHashes: Boolean = true): Boolean {
         if (!t.target.isFile) return false
         if (t.size >= 0 && t.target.length() != t.size) return false
-        if (t.sha1 != null) return t.sha1.equals(t.target.sha1(), ignoreCase = true)
+        if (t.sha1 != null && verifyHashes) return t.sha1.equals(t.target.sha1(), ignoreCase = true)
         return t.target.length() > 0
     }
 }

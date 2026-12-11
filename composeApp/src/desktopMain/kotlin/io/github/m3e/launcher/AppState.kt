@@ -94,7 +94,14 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
 
     val selectedAccount: Account? get() = accounts.firstOrNull { it.uuid == settings.selectedAccount } ?: accounts.firstOrNull()
 
+    /** Error shown in a dialog with copy / open-log buttons. */
+    var errorDialog by mutableStateOf<String?>(null)
+    /** Crash diagnosis of the last abnormal exit: (instance, findings). */
+    var crashDialog by mutableStateOf<Pair<Instance, List<io.github.m3e.launcher.core.Diagnosis>>?>(null)
+
     init {
+        io.github.m3e.launcher.core.Log.init(File(storage.root, "logs"))
+        io.github.m3e.launcher.core.Log.i("M3E Launcher ${io.github.m3e.launcher.core.Updater.currentVersion} on ${System.getProperty("os.name")} / Java ${System.getProperty("java.version")}")
         applyLanguage()
         if (settings.autoCheckUpdates) checkForAppUpdate(manual = false)
         scope.launch { runCatching { manifest = mojang.manifest() }.onFailure { notify(tr("バージョン一覧を取得できません: {0}", it.message)) } }
@@ -104,7 +111,9 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
 
     private fun guarded(key: String?, block: suspend () -> Unit) = scope.launch {
         try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) {
-            e.printStackTrace(); notify(e.message ?: e.toString())
+            io.github.m3e.launcher.core.Log.e("[$key] ${e.message}", e)
+            val msg = e.message ?: e.toString()
+            if (msg.length > 120 || e !is io.github.m3e.launcher.api.ApiException) errorDialog = msg else notify(msg)
         } finally { if (key != null) progress.remove(key) }
     }
 
@@ -220,9 +229,13 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
                 flushLog(inst.id, buf)
                 val code = proc.waitFor()
                 running.remove(inst.id)
+                io.github.m3e.launcher.core.Log.i("${inst.id} exited with $code")
                 if (code != 0) {
-                    val crash = File(storage.gameDir(updated), "crash-reports").listFiles()?.maxByOrNull { it.lastModified() }
-                    notify(tr("ゲームが異常終了しました (exit {0})", code) + (crash?.let { " — ${it.name}" } ?: ""))
+                    val crash = File(storage.gameDir(updated), "crash-reports").listFiles()
+                        ?.filter { it.lastModified() >= updated.lastPlayed!! }?.maxByOrNull { it.lastModified() }
+                    val found = io.github.m3e.launcher.core.CrashAnalyzer.analyze(logs[inst.id].orEmpty(), crash)
+                    if (found.isNotEmpty()) crashDialog = updated to found
+                    else notify(tr("ゲームが異常終了しました (exit {0})", code) + (crash?.let { " — ${it.name}" } ?: ""))
                 }
             }
         }
@@ -242,6 +255,34 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
             val (installed, _) = installer.install(inst) { progress[inst.id] = it }
             saveInstance(installed)
             notify(tr("「{0}」のインストールが完了しました", inst.name))
+        }
+    }
+
+    /** Re-checks every file by SHA-1 and re-downloads broken ones. */
+    fun repair(inst: Instance) {
+        if (progress.containsKey(inst.id)) return
+        guarded(inst.id) {
+            val (installed, _) = installer.install(inst, repair = true) { progress[inst.id] = it }
+            saveInstance(installed)
+            notify(tr("「{0}」のファイルを確認・修復しました", inst.name))
+        }
+    }
+
+    fun applyFix(inst: Instance, fix: io.github.m3e.launcher.core.CrashFix) {
+        crashDialog = null
+        when (fix) {
+            is io.github.m3e.launcher.core.CrashFix.InstallMod -> guarded("fix") {
+                val hit = modrinth.project(fix.modId) ?: throw io.github.m3e.launcher.api.ApiException(tr("「{0}」が Modrinth で見つかりません", fix.modId))
+                quickInstall(hit, ContentKind.MOD, inst)
+            }
+            io.github.m3e.launcher.core.CrashFix.MoreMemory -> {
+                val mb = ((inst.memoryMb ?: settings.defaultMemoryMb) + 2048).coerceAtMost(16384)
+                saveInstance(inst.copy(memoryMb = mb))
+                notify(tr("メモリを {0} MB にしました", mb))
+            }
+            io.github.m3e.launcher.core.CrashFix.UseRecommendedJava -> { saveInstance(inst.copy(javaPath = null)); notify(tr("Java を自動選択に戻しました")) }
+            io.github.m3e.launcher.core.CrashFix.OpenModsFolder -> Platform.openFolder(File(storage.gameDir(inst), "mods").apply { mkdirs() })
+            io.github.m3e.launcher.core.CrashFix.Repair -> repair(inst)
         }
     }
 

@@ -1,5 +1,7 @@
 package io.github.m3e.launcher.ui
 
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.BugReport
 import io.github.m3e.launcher.i18n.tr
 
 import androidx.compose.animation.AnimatedContent
@@ -11,6 +13,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Explore
@@ -92,7 +97,66 @@ fun App(state: AppState) {
                     }
                 }
                 SnackbarHost(state.snackbar, Modifier.align(Alignment.BottomCenter).padding(24.dp))
+                ErrorDialogs(state)
             }
         }
     }
 }
+
+@Composable
+private fun ErrorDialogs(state: AppState) {
+    state.errorDialog?.let { msg ->
+        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { state.errorDialog = null },
+            icon = { Icon(androidx.compose.material.icons.Icons.Rounded.ErrorOutline, null) },
+            title = { Text(tr("エラーが発生しました")) },
+            text = {
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(msg, Modifier.heightIn(max = 320.dp).androidx_verticalScroll(), style = MaterialTheme.typography.bodyMedium)
+                }
+            },
+            confirmButton = { androidx.compose.material3.TextButton({ state.errorDialog = null }) { Text(tr("閉じる")) } },
+            dismissButton = {
+                Row {
+                    androidx.compose.material3.TextButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString(msg)) }) { Text(tr("コピー")) }
+                    androidx.compose.material3.TextButton({ io.github.m3e.launcher.core.Platform.openFolder(io.github.m3e.launcher.core.Log.path?.parentFile ?: return@TextButton) }) { Text(tr("ログを開く")) }
+                }
+            },
+        )
+    }
+    state.crashDialog?.let { (inst, found) ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { state.crashDialog = null },
+            icon = { Icon(androidx.compose.material.icons.Icons.Rounded.BugReport, null) },
+            title = { Text(tr("「{0}」がクラッシュしました", inst.name)) },
+            text = {
+                androidx.compose.foundation.layout.Column(Modifier.heightIn(max = 400.dp).androidx_verticalScroll(), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                    found.forEach { d ->
+                        androidx.compose.material3.OutlinedCard {
+                            androidx.compose.foundation.layout.Column(Modifier.padding(16.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                                Text(d.title, style = MaterialTheme.typography.titleMedium)
+                                if (d.detail.isNotBlank()) Text(d.detail, style = MaterialTheme.typography.bodySmall)
+                                d.fix?.let { fix ->
+                                    androidx.compose.material3.FilledTonalButton({ state.applyFix(inst, fix) }) { Text(fixLabel(fix)) }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { androidx.compose.material3.TextButton({ state.crashDialog = null }) { Text(tr("閉じる")) } },
+        )
+    }
+}
+
+private fun fixLabel(f: io.github.m3e.launcher.core.CrashFix) = when (f) {
+    is io.github.m3e.launcher.core.CrashFix.InstallMod -> tr("「{0}」を追加", f.modId)
+    io.github.m3e.launcher.core.CrashFix.MoreMemory -> tr("メモリを増やす")
+    io.github.m3e.launcher.core.CrashFix.UseRecommendedJava -> tr("Java を自動に戻す")
+    io.github.m3e.launcher.core.CrashFix.OpenModsFolder -> tr("mods フォルダを開く")
+    io.github.m3e.launcher.core.CrashFix.Repair -> tr("ファイルを修復")
+}
+
+@Composable
+private fun Modifier.androidx_verticalScroll() = verticalScroll(rememberScrollState())

@@ -38,7 +38,11 @@ class GameInstaller(
     private val java: JavaManager,
 ) {
     /** Ensures everything for [inst] is present. Returns the (possibly updated) instance and resolved version. */
-    suspend fun install(inst: Instance, onProgress: (Progress) -> Unit): Pair<Instance, ResolvedVersion> = withContext(Dispatchers.IO) {
+    /**
+     * @param repair re-verify every file by SHA-1 and re-download broken ones. Otherwise files are
+     *   hash-checked only on the first launch of a version and size-checked afterwards.
+     */
+    suspend fun install(inst: Instance, repair: Boolean = false, onProgress: (Progress) -> Unit): Pair<Instance, ResolvedVersion> = withContext(Dispatchers.IO) {
         onProgress(Progress(tr("バージョン情報を取得中")))
         ensureVanillaJson(inst.mcVersion)
 
@@ -48,6 +52,7 @@ class GameInstaller(
             LoaderType.FORGE, LoaderType.NEOFORGE -> installForgeLike(inst, onProgress)
         }
         val updated = inst.copy(installedVersionId = versionId)
+        if (repair) File(storage.versions, "$versionId/.verified").delete()
         updated to resolve(versionId, onProgress)
     }
 
@@ -61,6 +66,8 @@ class GameInstaller(
     }
 
     private suspend fun installProfileLoader(inst: Instance): String {
+        // Reuse the installed profile so launching works offline.
+        inst.installedVersionId?.let { id -> if (inst.loaderVersion != null && File(storage.versions, "$id/$id.json").isFile) return id }
         val version = inst.loaderVersion ?: loaders.loaderVersions(inst.loader, inst.mcVersion).firstOrNull()
             ?: throw ApiException(tr("{0} は {1} に対応していません", inst.loader.displayName, inst.mcVersion))
         val profile = loaders.profileJson(inst.loader, inst.mcVersion, version)
@@ -108,6 +115,8 @@ class GameInstaller(
     /** Loads the full (merged) version JSON and downloads client, libraries, natives, assets and Java. */
     suspend fun resolve(versionId: String, onProgress: (Progress) -> Unit): ResolvedVersion {
         val json = loadMerged(versionId)
+        val verifiedMarker = File(storage.versions, "$versionId/.verified")
+        val fullCheck = !verifiedMarker.isFile
         val jarId = json.str("jar") ?: versionId
         val clientJar = File(storage.versions, "$jarId/$jarId.jar")
         val client = json.obj("downloads")?.obj("client")
@@ -125,13 +134,14 @@ class GameInstaller(
             tasks += DownloadTask(f.str("url")!!, target, f.str("sha1"))
             loggingArg = logging.str("argument")?.replace("\${path}", target.path)
         }
-        downloader.downloadAll(tr("ライブラリ"), tasks, onProgress)
+        downloader.downloadAll(tr("ライブラリ"), tasks, fullCheck, onProgress)
 
-        val (assetId, gameAssets) = installAssets(json, onProgress)
+        val (assetId, gameAssets) = installAssets(json, fullCheck, onProgress)
         val nativesDir = File(storage.versions, "$versionId/natives")
         extractNatives(libs.filter { it.isNative }, nativesDir)
 
         val javaExe = java.ensureRuntime(javaComponent(json), onProgress)
+        if (fullCheck) verifiedMarker.writeText(System.currentTimeMillis().toString())
         val seen = HashSet<String>()
         val classpath = libs.filter { it.onClasspath }
             .filter { it.file.isFile && seen.add(it.file.absolutePath) }
@@ -150,7 +160,7 @@ class GameInstaller(
         return mergeVersionJson(loadMerged(parent, depth + 1), json)
     }
 
-    private suspend fun installAssets(json: JsonObject, onProgress: (Progress) -> Unit): Pair<String, File> {
+    private suspend fun installAssets(json: JsonObject, fullCheck: Boolean, onProgress: (Progress) -> Unit): Pair<String, File> {
         val idx = json.obj("assetIndex") ?: return "legacy" to storage.assets
         val id = idx.str("id")!!
         val indexFile = File(storage.assets, "indexes/$id.json")
@@ -163,7 +173,7 @@ class GameInstaller(
             DownloadTask("https://resources.download.minecraft.net/${hash.take(2)}/$hash", File(storage.assets, "objects/${hash.take(2)}/$hash"),
                 hash, v["size"]!!.jsonPrimitive.int.toLong())
         }
-        downloader.downloadAll(tr("アセット"), tasks, onProgress)
+        downloader.downloadAll(tr("アセット"), tasks, fullCheck, onProgress)
 
         val virtual = (index["virtual"] as? JsonPrimitive)?.content == "true" || (index["map_to_resources"] as? JsonPrimitive)?.content == "true"
         if (!virtual) return id to storage.assets
