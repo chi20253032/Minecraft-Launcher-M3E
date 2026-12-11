@@ -51,7 +51,7 @@ import java.util.Locale
 
 enum class Destination { HOME, INSTANCES, DISCOVER, IMPORT, ACCOUNTS, SETTINGS }
 
-class AppState(private val scope: CoroutineScope, val storage: Storage = Storage()) {
+class AppState(internal val scope: CoroutineScope, val storage: Storage = Storage()) {
     val http = createHttpClient()
     val snackbar = SnackbarHostState()
 
@@ -80,11 +80,11 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
     var deviceCode by mutableStateOf<DeviceCode?>(null); private set
     private var loginJob: Job? = null
 
-    private val mojang = MojangApi(http)
+    internal val mojang = MojangApi(http)
     val loaderMeta = LoaderMeta(http)
-    private val downloader = Downloader(http) { settings.maxConcurrentDownloads }
-    private val java = JavaManager(storage, http, mojang, downloader)
-    private val installer = GameInstaller(storage, mojang, loaderMeta, downloader, java)
+    internal val downloader = Downloader(http) { settings.maxConcurrentDownloads }
+    internal val java = JavaManager(storage, http, mojang, downloader)
+    internal val installer = GameInstaller(storage, mojang, loaderMeta, downloader, java)
     private val launcher = GameLauncher(storage)
     private var cfApi = CurseForgeApi(http, settings.curseForgeApiKey)
     val curseForge get() = cfApi
@@ -105,7 +105,7 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
     /** Own Azure app when configured, otherwise the opt-in compatibility login. */
     val preferredAuthMethod: AuthMethod get() = if (settings.msaClientId.isNotBlank()) AuthMethod.AZURE else AuthMethod.COMPAT
 
-    private fun auth(method: AuthMethod) = MicrosoftAuth(http, settings.msaClientId, method)
+    internal fun auth(method: AuthMethod) = MicrosoftAuth(http, settings.msaClientId, method)
 
     fun setCompatLogin(accepted: Boolean) = updateSettings { it.copy(compatLoginAccepted = accepted) }
 
@@ -166,7 +166,7 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
     /** Cancels a running download / install job shown in the queue. */
     fun cancelJob(key: String) { jobs[key]?.cancel(); progress.remove(key); running[key]?.destroy() }
 
-    private fun guarded(key: String?, block: suspend () -> Unit): Job = scope.launch {
+    internal fun guarded(key: String?, block: suspend () -> Unit): Job = scope.launch {
         try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) {
             io.github.m3e.launcher.core.Log.e("[$key] ${e.message}", e)
             val msg = e.message ?: e.toString()
@@ -226,107 +226,25 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
 
     fun cancelLogin() { loginJob?.cancel(); deviceCode = null }
 
-    private fun saveAccount(a: Account) {
+    internal fun saveAccount(a: Account) {
         val i = accounts.indexOfFirst { it.uuid == a.uuid }
         if (i >= 0) accounts[i] = a else accounts += a
         storage.saveAccounts(accounts.toList())
     }
 
-    // ------------------------------------------------------------ servers
-
-    private val localServer = io.github.m3e.launcher.core.LocalServer(storage, http, installer, java, downloader, loaderMeta)
-    val serverProcs = mutableStateMapOf<String, Process>()
-    val serverLogs = mutableStateMapOf<String, List<String>>()
-    fun serverDir(inst: Instance) = localServer.dir(inst)
-    fun serverEulaAccepted(inst: Instance) = localServer.eulaAccepted(inst)
-
-    fun startServer(inst: Instance, eulaTicked: Boolean, memoryMb: Int, syncMods: Boolean) {
-        if (serverProcs.containsKey(inst.id)) return
-        val key = "server:${inst.id}"
-        guarded(key) {
-            if (!localServer.eulaAccepted(inst)) {
-                if (!eulaTicked) throw io.github.m3e.launcher.api.ApiException(tr("Minecraft EULA に同意する必要があります"))
-                localServer.acceptEula(inst)
-            }
-            val cmd = localServer.prepare(inst, memoryMb) { progress[key] = it }
-            if (syncMods && inst.loader != LoaderType.VANILLA) {
-                progress[key] = Progress(tr("Mod をサーバーへコピー中"))
-                val idx = mods.index(inst)
-                val clientOnly = runCatching { modrinth.serverSides(idx.values.filter { it.provider == "modrinth" }.map { it.projectId }) }
-                    .getOrDefault(emptyMap()).filterValues { it == "unsupported" }.keys
-                withContext(Dispatchers.IO) { localServer.syncMods(inst, clientOnly, idx) }
-            }
-            val proc = withContext(Dispatchers.IO) { localServer.start(inst, cmd) }
-            serverProcs[inst.id] = proc
-            serverLogs[inst.id] = listOf("> " + cmd.joinToString(" "))
-            progress.remove(key)
-            scope.launch(Dispatchers.IO) {
-                val buf = ArrayList<String>(); var last = 0L
-                proc.inputStream.bufferedReader().useLines { lines ->
-                    for (l in lines) { buf += l; val now = System.currentTimeMillis(); if (now - last > 250) { serverLogs[inst.id] = (serverLogs[inst.id].orEmpty() + buf).takeLast(3000); buf.clear(); last = now } }
-                }
-                serverLogs[inst.id] = (serverLogs[inst.id].orEmpty() + buf + tr("— サーバーが停止しました (exit {0})", proc.waitFor())).takeLast(3000)
-                serverProcs.remove(inst.id)
-            }
-        }
-    }
-
-    fun serverCommand(inst: Instance, command: String) {
-        val p = serverProcs[inst.id] ?: return
-        scope.launch(Dispatchers.IO) { runCatching { p.outputStream.write((command.trim() + "\n").toByteArray()); p.outputStream.flush() } }
-        serverLogs[inst.id] = serverLogs[inst.id].orEmpty() + "> $command"
-    }
-
-    fun stopServer(inst: Instance) {
-        serverCommand(inst, "stop")
-        val p = serverProcs[inst.id] ?: return
-        scope.launch(Dispatchers.IO) { if (!p.waitFor(30, TimeUnit.SECONDS)) p.destroyForcibly() }
-    }
-
-    fun serverList(inst: Instance) = io.github.m3e.launcher.core.ServersDat.read(storage.gameDir(inst))
-    fun saveServerList(inst: Instance, list: List<io.github.m3e.launcher.core.ServerEntry>) = io.github.m3e.launcher.core.ServersDat.write(storage.gameDir(inst), list)
-
-    /** Launches straight into a server (quick play) without changing the instance's saved setting. */
-    fun joinServer(inst: Instance, address: String) = play(inst.copy(quickPlay = "server:$address"))
-
-    // ------------------------------------------------------------ skins & capes
-
-    private val profileApi = io.github.m3e.launcher.api.ProfileApi(http)
-    val profiles = mutableStateMapOf<String, io.github.m3e.launcher.api.FullProfile>()
-
-    private suspend fun freshToken(a: Account): String {
-        val method = runCatching { AuthMethod.valueOf(a.authMethod) }.getOrDefault(AuthMethod.AZURE)
-        val fresh = auth(method).ensureFresh(a)
-        if (fresh !== a) saveAccount(fresh)
-        return fresh.accessToken
-    }
-
-    private fun applyProfile(a: Account, p: io.github.m3e.launcher.api.FullProfile) {
-        profiles[a.uuid] = p
-        val url = p.activeSkin?.url
-        if (url != a.skinUrl) accounts.firstOrNull { it.uuid == a.uuid }?.let { saveAccount(it.copy(skinUrl = url)) }
-    }
-
-    fun loadProfile(a: Account) = guarded("profile") { applyProfile(a, profileApi.profile(freshToken(a))) }
-
-    fun uploadSkin(a: Account, png: File, slim: Boolean) = guarded("profile") {
-        progress["profile"] = Progress(tr("スキンをアップロード中"))
-        val bytes = png.readBytes()
-        val img = withContext(Dispatchers.IO) { javax.imageio.ImageIO.read(png) } ?: throw io.github.m3e.launcher.api.ApiException(tr("PNG 画像を選んでください"))
-        if (img.width != 64 || (img.height != 64 && img.height != 32)) throw io.github.m3e.launcher.api.ApiException(tr("スキンは 64×64 (または 64×32) の PNG にしてください"))
-        applyProfile(a, profileApi.uploadSkin(freshToken(a), bytes, slim))
-        notify(tr("スキンを変更しました"))
-    }
-
-    fun resetSkin(a: Account) = guarded("profile") { applyProfile(a, profileApi.resetSkin(freshToken(a))); notify(tr("スキンを初期状態に戻しました")) }
-
-    fun setCape(a: Account, capeId: String?) = guarded("profile") {
-        val t = freshToken(a)
-        applyProfile(a, if (capeId == null) profileApi.hideCape(t) else profileApi.showCape(t, capeId))
-    }
-
     fun removeAccount(a: Account) { accounts.removeAll { it.uuid == a.uuid }; storage.saveAccounts(accounts.toList()) }
     fun selectAccount(a: Account) = updateSettings { it.copy(selectedAccount = a.uuid) }
+
+    fun kill(inst: Instance) { running[inst.id]?.destroy() }
+
+    // ------------------------------------------------------------ controllers
+
+    /** Multiplayer list, server ping and the local server. */
+    val servers = ServerController(this)
+    /** Skins and capes. */
+    val profiles = ProfileController(this)
+    /** Favourites, recently viewed projects and mod sets. */
+    val library = LibraryController(this)
 
     // ------------------------------------------------------------ instances
 
@@ -536,7 +454,7 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
      * Mods whose authors forbid third-party downloads open in the browser. Watch the Downloads folder for
      * ten minutes and move matching files into the instance.
      */
-    private fun watchDownloads(inst: Instance, files: List<ProjectFile>, kind: ContentKind) {
+    internal fun watchDownloads(inst: Instance, files: List<ProjectFile>, kind: ContentKind) {
         val wanted = files.associateBy { it.fileName }.toMutableMap()
         val dl = File(System.getProperty("user.home"), "Downloads")
         if (!dl.isDirectory || wanted.isEmpty()) return
@@ -559,44 +477,6 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
         }
     }
 
-    // ------------------------------------------------------------ favorites, recent, sets
-
-    fun isFavorite(hit: io.github.m3e.launcher.api.ProjectHit) = settings.favorites.any { it.id == hit.id && it.provider == hit.provider }
-
-    fun toggleFavorite(hit: io.github.m3e.launcher.api.ProjectHit, kind: ContentKind) = updateSettings { s ->
-        if (s.favorites.any { it.id == hit.id && it.provider == hit.provider }) s.copy(favorites = s.favorites.filterNot { it.id == hit.id && it.provider == hit.provider })
-        else s.copy(favorites = listOf(hit.toSaved(kind)) + s.favorites)
-    }
-
-    private fun rememberRecent(hit: io.github.m3e.launcher.api.ProjectHit, kind: ContentKind) = updateSettings { s ->
-        s.copy(recent = (listOf(hit.toSaved(kind)) + s.recent.filterNot { it.id == hit.id && it.provider == hit.provider }).take(20))
-    }
-
-    private fun io.github.m3e.launcher.api.ProjectHit.toSaved(kind: ContentKind) = io.github.m3e.launcher.model.SavedProject(provider, id, title, kind.name, iconUrl)
-
-    fun saveModSet(inst: Instance, name: String) {
-        val set = io.github.m3e.launcher.model.ModSet(name.ifBlank { inst.name }, mods.savedProjects(inst))
-        updateSettings { s -> s.copy(modSets = s.modSets.filterNot { it.name == set.name } + set) }
-        notify(tr("Mod セット「{0}」を保存しました ({1} 件)", set.name, set.projects.size))
-    }
-
-    fun deleteModSet(set: io.github.m3e.launcher.model.ModSet) = updateSettings { s -> s.copy(modSets = s.modSets - set) }
-
-    /** Installs the recommended version of every project in the set; reports the ones without a compatible version. */
-    fun applyModSet(inst: Instance, set: io.github.m3e.launcher.model.ModSet) = guarded("mods:${inst.id}") {
-        val missing = mutableListOf<String>()
-        set.projects.forEachIndexed { i, p ->
-            progress["mods:${inst.id}"] = Progress(tr("{0} をインストール中", p.title), i + 1, set.projects.size)
-            val prov = mods.provider(p.provider)
-            if (!prov.available) { missing += p.title; return@forEachIndexed }
-            val f = runCatching { io.github.m3e.launcher.api.VersionPicker.recommended(prov.versions(p.id, inst.mcVersion, inst.loader), inst.mcVersion) }.getOrNull()
-            if (f == null) missing += p.title else runCatching { mods.install(inst, f, ContentKind.MOD, p.title) }.onFailure { missing += p.title }
-        }
-        notify(if (missing.isEmpty()) tr("Mod セットを適用しました") else tr("対応版がなかった Mod: {0}", missing.joinToString(", ")))
-    }
-
-    fun kill(inst: Instance) { running[inst.id]?.destroy() }
-
     // ------------------------------------------------------------ content
 
     fun installContent(inst: Instance, file: ProjectFile, kind: ContentKind, title: String, onDone: (InstallResult) -> Unit = {}) =
@@ -614,7 +494,7 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
 
     /** Installs the recommended version of a search result in one click. */
     fun quickInstall(hit: io.github.m3e.launcher.api.ProjectHit, kind: ContentKind, target: Instance?) = guarded("quick:${hit.id}") {
-        rememberRecent(hit, kind)
+        library.rememberRecent(hit, kind)
         progress["quick:${hit.id}"] = Progress(tr("{0} をインストール中", hit.title))
         val isPack = kind == ContentKind.MODPACK
         if (!isPack && target == null) throw io.github.m3e.launcher.api.ApiException(tr("先にインスタンスを作成してください"))

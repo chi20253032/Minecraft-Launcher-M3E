@@ -108,8 +108,8 @@ fun AccountsScreen(state: AppState) {
 
 @Composable
 private fun SkinSection(state: AppState, a: io.github.m3e.launcher.model.Account) {
-    androidx.compose.runtime.LaunchedEffect(a.uuid) { if (state.profiles[a.uuid] == null) state.loadProfile(a) }
-    val profile = state.profiles[a.uuid]
+    androidx.compose.runtime.LaunchedEffect(a.uuid) { if (state.profiles.byAccount[a.uuid] == null) state.profiles.loadProfile(a) }
+    val profile = state.profiles.byAccount[a.uuid]
     val skin = rememberRemoteImage(state.http, profile?.activeSkin?.url ?: a.skinUrl)
     val cape = rememberRemoteImage(state.http, profile?.activeCape?.url)
     val slimNow = profile?.activeSkin?.variant.equals("SLIM", ignoreCase = true)
@@ -123,16 +123,16 @@ private fun SkinSection(state: AppState, a: io.github.m3e.launcher.model.Account
                 Text(tr("腕の太さ"), style = MaterialTheme.typography.labelLarge)
                 ConnectedChoice(listOf(false, true), slim, { if (it) tr("細い (Alex)") else tr("標準 (Steve)") }, { slim = it })
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = { pickFile(tr("スキン画像 (64×64 PNG) を選択"), listOf("png"))?.let { state.uploadSkin(a, it, slim) } }) { Text(tr("スキンをアップロード")) }
-                    TextButton(onClick = { state.resetSkin(a) }) { Text(tr("初期スキンに戻す")) }
+                    FilledTonalButton(onClick = { pickFile(tr("スキン画像 (64×64 PNG) を選択"), listOf("png"))?.let { state.profiles.uploadSkin(a, it, slim) } }) { Text(tr("スキンをアップロード")) }
+                    TextButton(onClick = { state.profiles.resetSkin(a) }) { Text(tr("初期スキンに戻す")) }
                 }
                 ProgressPanel(state.progress["profile"])
                 Text(tr("マント"), style = MaterialTheme.typography.labelLarge)
                 val capes = profile?.capes.orEmpty()
                 if (capes.isEmpty()) Text(tr("持っているマントはありません"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    androidx.compose.material3.FilterChip(profile?.activeCape == null, { state.setCape(a, null) }, label = { Text(tr("なし")) })
-                    capes.forEach { c -> androidx.compose.material3.FilterChip(c.state == "ACTIVE", { state.setCape(a, c.id) }, label = { Text(c.alias.ifBlank { c.id.take(8) }) }) }
+                    androidx.compose.material3.FilterChip(profile?.activeCape == null, { state.profiles.setCape(a, null) }, label = { Text(tr("なし")) })
+                    capes.forEach { c -> androidx.compose.material3.FilterChip(c.state == "ACTIVE", { state.profiles.setCape(a, c.id) }, label = { Text(c.alias.ifBlank { c.id.take(8) }) }) }
                 }
                 Text(tr("プレビューは平面表示です。変更はゲームとサーバーに数分で反映されます。"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

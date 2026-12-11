@@ -133,8 +133,8 @@ private fun HitCard(state: AppState, hit: ProjectHit, kind: ContentKind, target:
                     Icon(Icons.Outlined.Download, null, Modifier.size(16.dp)); Text(formatCount(hit.downloads), style = MaterialTheme.typography.labelLarge)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val fav = state.isFavorite(hit)
-                    IconButton(onClick = { state.toggleFavorite(hit, kind) }) {
+                    val fav = state.library.isFavorite(hit)
+                    IconButton(onClick = { state.library.toggleFavorite(hit, kind) }) {
                         Icon(if (fav) Icons.Filled.Star else Icons.Outlined.StarOutline, tr("お気に入り"), tint = if (fav) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Unspecified)
                     }
                     IconButton(onClick = { Platform.openInBrowser(hit.pageUrl) }) { Icon(Icons.Outlined.OpenInNew, tr("ページを開く")) }
@@ -173,8 +173,8 @@ private fun ProjectDialog(state: AppState, hit: ProjectHit, kind: ContentKind, t
                     Text(hit.title)
                     if (hit.author.isNotBlank()) Text("by ${hit.author}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                IconButton(onClick = { state.toggleFavorite(hit, kind) }) {
-                    Icon(if (state.isFavorite(hit)) Icons.Filled.Star else Icons.Outlined.StarOutline, tr("お気に入り"))
+                IconButton(onClick = { state.library.toggleFavorite(hit, kind) }) {
+                    Icon(if (state.library.isFavorite(hit)) Icons.Filled.Star else Icons.Outlined.StarOutline, tr("お気に入り"))
                 }
             }
         },

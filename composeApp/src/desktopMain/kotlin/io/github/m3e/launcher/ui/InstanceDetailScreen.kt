@@ -271,7 +271,7 @@ private fun ModSetsDialog(state: AppState, inst: Instance, onDismiss: () -> Unit
                 Text(tr("よく使う Mod の組み合わせを保存し、別のインスタンスにまとめて入れられます (そのバージョンに合う版を自動で選びます)。"), style = MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(name, { name = it }, placeholder = { Text(inst.name) }, singleLine = true, modifier = Modifier.weight(1f))
-                    FilledTonalButton(onClick = { state.saveModSet(inst, name) }) { Text(tr("この Mod 構成を保存")) }
+                    FilledTonalButton(onClick = { state.library.saveModSet(inst, name) }) { Text(tr("この Mod 構成を保存")) }
                 }
                 LazyColumn(Modifier.heightIn(max = 360.dp)) {
                     items(state.settings.modSets, key = { it.name }) { set ->
@@ -280,8 +280,8 @@ private fun ModSetsDialog(state: AppState, inst: Instance, onDismiss: () -> Unit
                             supportingContent = { Text(set.projects.joinToString(", ") { it.title }, maxLines = 2) },
                             trailingContent = {
                                 Row {
-                                    TextButton(onClick = { state.applyModSet(inst, set); onDismiss() }) { Text(tr("適用")) }
-                                    IconButton(onClick = { state.deleteModSet(set) }) { Icon(Icons.Outlined.Delete, tr("削除")) }
+                                    TextButton(onClick = { state.library.applyModSet(inst, set); onDismiss() }) { Text(tr("適用")) }
+                                    IconButton(onClick = { state.library.deleteModSet(set) }) { Icon(Icons.Outlined.Delete, tr("削除")) }
                                 }
                             },
                         )

@@ -71,12 +71,12 @@ fun ServersTab(state: AppState, inst: Instance) {
 
 @Composable
 private fun MultiplayerList(state: AppState, inst: Instance) {
-    val list = remember(inst.id) { mutableStateListOf<ServerEntry>().apply { addAll(state.serverList(inst)) } }
+    val list = remember(inst.id) { mutableStateListOf<ServerEntry>().apply { addAll(state.servers.serverList(inst)) } }
     val status = remember(inst.id) { mutableStateMapOf<String, Result<ServerStatus>>() }
     var name by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
     var round by remember { mutableIntStateOf(0) }
-    fun save() = state.saveServerList(inst, list.toList())
+    fun save() = state.servers.saveServerList(inst, list.toList())
     LaunchedEffect(round, list.size) {
         list.toList().forEach { s -> launch { status[s.ip] = withContext(Dispatchers.IO) { runCatching { ServerPing.ping(s.ip) } } } }
     }
@@ -109,7 +109,7 @@ private fun MultiplayerList(state: AppState, inst: Instance) {
                 trailingContent = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         st?.getOrNull()?.let { Text("${it.online}/${it.max} · ${if (it.pingMs >= 0) "${it.pingMs} ms" else "-"}", style = MaterialTheme.typography.labelMedium) }
-                        Button(onClick = { state.joinServer(inst, s.ip) }) { Text(tr("参加")) }
+                        Button(onClick = { state.servers.joinServer(inst, s.ip) }) { Text(tr("参加")) }
                         IconButton(onClick = { list.remove(s); save() }) { Icon(Icons.Outlined.Delete, tr("削除")) }
                     }
                 },
@@ -121,18 +121,18 @@ private fun MultiplayerList(state: AppState, inst: Instance) {
 
 @Composable
 private fun OwnServer(state: AppState, inst: Instance) {
-    val running = state.serverProcs.containsKey(inst.id)
-    var eula by remember { mutableStateOf(state.serverEulaAccepted(inst)) }
+    val running = state.servers.serverProcs.containsKey(inst.id)
+    var eula by remember { mutableStateOf(state.servers.serverEulaAccepted(inst)) }
     var memory by remember { mutableStateOf(2048f) }
     var sync by remember { mutableStateOf(true) }
     var command by remember { mutableStateOf("") }
-    val logs = state.serverLogs[inst.id].orEmpty()
+    val logs = state.servers.serverLogs[inst.id].orEmpty()
     val listState = rememberLazyListState()
     LaunchedEffect(logs.size) { if (logs.isNotEmpty()) listState.scrollToItem(logs.lastIndex) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(tr("このインスタンスと同じバージョン・ローダーのサーバーをこの PC で動かします。同じネットワークの友達は「この PC の IP アドレス:25565」で参加できます。"),
             style = MaterialTheme.typography.bodySmall)
-        if (!state.serverEulaAccepted(inst)) Row(verticalAlignment = Alignment.CenterVertically) {
+        if (!state.servers.serverEulaAccepted(inst)) Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(eula, { eula = it })
             Text(tr("Minecraft EULA に同意します"))
             TextButton(onClick = { Platform.openInBrowser("https://aka.ms/MinecraftEULA") }) { Text(tr("EULA を読む")) }
@@ -145,9 +145,9 @@ private fun OwnServer(state: AppState, inst: Instance) {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!running) Button(enabled = eula || state.serverEulaAccepted(inst), onClick = { state.startServer(inst, eula, memory.toInt(), sync) }) { Text(tr("サーバーを起動")) }
-            else Button(onClick = { state.stopServer(inst) }) { Text(tr("停止")) }
-            OutlinedButton(onClick = { Platform.openFolder(state.serverDir(inst).apply { mkdirs() }) }) { Icon(Icons.Outlined.FolderOpen, null); Text(tr("サーバーフォルダ")) }
+            if (!running) Button(enabled = eula || state.servers.serverEulaAccepted(inst), onClick = { state.servers.startServer(inst, eula, memory.toInt(), sync) }) { Text(tr("サーバーを起動")) }
+            else Button(onClick = { state.servers.stopServer(inst) }) { Text(tr("停止")) }
+            OutlinedButton(onClick = { Platform.openFolder(state.servers.serverDir(inst).apply { mkdirs() }) }) { Icon(Icons.Outlined.FolderOpen, null); Text(tr("サーバーフォルダ")) }
         }
         ProgressPanel(state.progress["server:${inst.id}"])
         Card(Modifier.fillMaxWidth().weight(1f, fill = false).height(320.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest)) {
@@ -159,7 +159,7 @@ private fun OwnServer(state: AppState, inst: Instance) {
         }
         if (running) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(command, { command = it }, placeholder = { Text(tr("コマンド (例: op プレイヤー名)")) }, singleLine = true, modifier = Modifier.weight(1f))
-            FilledTonalButton(enabled = command.isNotBlank(), onClick = { state.serverCommand(inst, command); command = "" }) { Text(tr("送信")) }
+            FilledTonalButton(enabled = command.isNotBlank(), onClick = { state.servers.serverCommand(inst, command); command = "" }) { Text(tr("送信")) }
         }
     }
 }

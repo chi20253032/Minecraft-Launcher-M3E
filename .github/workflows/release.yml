@@ -29,7 +29,14 @@ jobs:
       - name: Test
         run: ./gradlew :composeApp:desktopTest -PappVersion=${{ env.APP_VERSION }}
       - name: Package
-        run: ./gradlew :composeApp:packageDistributionForCurrentOS -PappVersion=${{ env.APP_VERSION }}
+        run: ./gradlew :composeApp:packageDistributionForCurrentOS :composeApp:createDistributable -PappVersion=${{ env.APP_VERSION }}
+      - name: Portable zip
+        shell: bash
+        run: |
+          cd composeApp/build/compose/binaries/main/app
+          echo "Data is stored in the data folder next to this file." > "$(ls)/portable.txt"
+          if [ "$RUNNER_OS" = "Windows" ]; then 7z a -tzip ../../../../../../M3ELauncher-${APP_VERSION}-portable-windows.zip . > /dev/null
+          else zip -qry ../../../../../../M3ELauncher-${APP_VERSION}-portable-${RUNNER_OS,,}.zip .; fi
       - uses: actions/upload-artifact@v4
         with:
           name: installer-${{ matrix.os }}
@@ -37,6 +44,7 @@ jobs:
             composeApp/build/compose/binaries/main/msi/*.msi
             composeApp/build/compose/binaries/main/dmg/*.dmg
             composeApp/build/compose/binaries/main/deb/*.deb
+            M3ELauncher-*-portable-*.zip
 
   publish:
     needs: package
@@ -50,3 +58,5 @@ jobs:
         with:
           files: dist/*
           generate_release_notes: true
+          # Tags such as v1.2.0-beta.1 become pre-releases (the launcher's beta channel)
+          prerelease: ${{ contains(github.ref_name, '-') }}

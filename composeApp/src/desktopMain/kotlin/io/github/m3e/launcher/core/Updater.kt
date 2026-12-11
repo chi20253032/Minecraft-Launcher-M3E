@@ -40,6 +40,8 @@ class Updater(private val http: HttpClient, private val downloader: Downloader, 
 
     /** Downloads the installer and opens it. The caller should exit the app afterwards. */
     suspend fun install(u: AppUpdate, onProgress: (Progress) -> Unit) {
+        // Portable copies are updated by downloading the new zip, not by running an installer.
+        if (Storage.portableDir() != null) { Platform.openInBrowser(u.pageUrl); return }
         val url = u.assetUrl ?: run { Platform.openInBrowser(u.pageUrl); return }
         val file = File(cacheDir, "updates/${u.assetName}")
         onProgress(Progress(tr("アップデートをダウンロード中")))
@@ -62,6 +64,12 @@ class Updater(private val http: HttpClient, private val downloader: Downloader, 
             for (i in 0 until maxOf(pa.size, pb.size)) {
                 val c = (pa.getOrElse(i) { 0 }).compareTo(pb.getOrElse(i) { 0 })
                 if (c != 0) return c
+            }
+            if ('-' in a && '-' in b) { // beta.2 > beta.1, rc > beta
+                val sa = a.substringAfter('-'); val sb = b.substringAfter('-')
+                val na = sa.substringAfterLast('.').toIntOrNull(); val nb = sb.substringAfterLast('.').toIntOrNull()
+                if (na != null && nb != null && sa.substringBeforeLast('.') == sb.substringBeforeLast('.')) return na.compareTo(nb)
+                return sa.compareTo(sb)
             }
             return (if ('-' in a) 0 else 1).compareTo(if ('-' in b) 0 else 1)
         }
