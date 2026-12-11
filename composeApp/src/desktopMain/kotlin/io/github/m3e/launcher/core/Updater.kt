@@ -20,12 +20,19 @@ class Updater(private val http: HttpClient, private val downloader: Downloader, 
     )
     @Serializable private data class Asset(val name: String, @SerialName("browser_download_url") val url: String)
 
-    suspend fun check(current: String = currentVersion): AppUpdate? {
-        val res = http.get("https://api.github.com/repos/$REPOSITORY/releases/latest") { header("Accept", "application/vnd.github+json") }
-        if (!res.status.isSuccess()) return null // no releases yet, private repository, or offline
-        val r = res.body<Release>()
+    /** @param beta also offer pre-releases (the beta channel). */
+    suspend fun check(current: String = currentVersion, beta: Boolean = false): AppUpdate? {
+        val r = if (beta) {
+            val res = http.get("https://api.github.com/repos/$REPOSITORY/releases?per_page=10") { header("Accept", "application/vnd.github+json") }
+            if (!res.status.isSuccess()) return null
+            res.body<List<Release>>().filter { !it.draft }.maxWithOrNull { a, b -> compareVersions(a.tag.removePrefix("v"), b.tag.removePrefix("v")) } ?: return null
+        } else {
+            val res = http.get("https://api.github.com/repos/$REPOSITORY/releases/latest") { header("Accept", "application/vnd.github+json") }
+            if (!res.status.isSuccess()) return null // no releases yet, private repository, or offline
+            res.body<Release>()
+        }
         val latest = r.tag.removePrefix("v")
-        if (r.draft || r.prerelease || compareVersions(latest, current) <= 0) return null
+        if (r.draft || (r.prerelease && !beta) || compareVersions(latest, current) <= 0) return null
         val ext = when (Platform.os) { Os.WINDOWS -> ".msi"; Os.MAC -> ".dmg"; Os.LINUX -> ".deb" }
         val asset = r.assets.firstOrNull { it.name.endsWith(ext) }
         return AppUpdate(latest, r.body.orEmpty(), r.htmlUrl, asset?.name, asset?.url)

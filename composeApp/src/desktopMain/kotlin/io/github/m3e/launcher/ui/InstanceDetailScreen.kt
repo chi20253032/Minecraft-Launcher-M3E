@@ -1,6 +1,12 @@
 package io.github.m3e.launcher.ui
 
 import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import io.github.m3e.launcher.i18n.tr
 
 import androidx.compose.foundation.layout.Arrangement
@@ -65,7 +71,7 @@ import io.github.m3e.launcher.model.Instance
 import kotlinx.coroutines.launch
 import java.io.File
 
-private val tabs = listOf("Mod", "リソースパック", "シェーダー", "ワールド", "ログ", "設定")
+private val tabs = listOf("Mod", "リソースパック", "シェーダー", "ワールド", "スクリーンショット", "ログ", "設定")
 
 @Composable
 fun InstanceDetailScreen(state: AppState, id: String) {
@@ -76,13 +82,14 @@ fun InstanceDetailScreen(state: AppState, id: String) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { state.openInstanceId = null }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("戻る")) }
             Spacer(Modifier.width(8.dp))
-            ShapeAvatar(inst.name, 64.dp)
+            InstanceIcon(inst, 64.dp)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(inst.name, style = MaterialTheme.typography.headlineMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Minecraft ${inst.mcVersion}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     LoaderBadge(inst.loader, inst.loaderVersion)
+                    if (inst.playTimeMs > 0) Text(tr("プレイ時間 {0}", io.github.m3e.launcher.core.InstanceTools.formatPlayTime(inst.playTimeMs)), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             IconButton(onClick = { state.installOnly(inst) }, enabled = !state.progress.containsKey(inst.id)) {
@@ -91,6 +98,7 @@ fun InstanceDetailScreen(state: AppState, id: String) {
             IconButton(onClick = { state.repair(inst) }, enabled = !state.progress.containsKey(inst.id)) {
                 Icon(Icons.Outlined.Build, tr("ファイルを修復"))
             }
+            IconButton(onClick = { state.duplicateInstance(inst) }) { Icon(Icons.Outlined.ContentCopy, tr("複製")) }
             IconButton(onClick = { Platform.openFolder(state.storage.gameDir(inst)) }) { Icon(Icons.Outlined.FolderOpen, tr("フォルダを開く")) }
             IconButton(onClick = { saveFile(tr("Modrinth 形式で書き出し"), "${inst.name}.mrpack")?.let { state.exportMrpack(inst, it) } }) { Icon(Icons.Outlined.Upload, tr("書き出し")) }
             IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Outlined.Delete, tr("削除")) }
@@ -107,8 +115,9 @@ fun InstanceDetailScreen(state: AppState, id: String) {
                 1 -> ContentTab(state, inst, ContentKind.RESOURCEPACK)
                 2 -> ContentTab(state, inst, ContentKind.SHADER)
                 3 -> WorldsTab(state, inst)
-                4 -> LogTab(state, inst)
-                5 -> InstanceSettingsTab(state, inst)
+                4 -> ScreenshotsTab(state, inst)
+                5 -> LogTab(state, inst)
+                6 -> InstanceSettingsTab(state, inst)
             }
         }
     }
@@ -191,17 +200,67 @@ private fun ContentRow(c: LocalContent, update: UpdateInfo?, onToggle: (Boolean)
 
 @Composable
 private fun WorldsTab(state: AppState, inst: Instance) {
-    val saves = File(state.storage.gameDir(inst), "saves").listFiles().orEmpty().filter { it.isDirectory }.sortedByDescending { it.lastModified() }
-    if (saves.isEmpty()) Text(tr("ワールドはまだありません"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-    LazyColumn {
-        items(saves, key = { it.name }) { w ->
-            ListItem(
-                headlineContent = { Text(w.name) },
-                supportingContent = { Text(java.text.SimpleDateFormat("yyyy/MM/dd HH:mm").format(java.util.Date(w.lastModified()))) },
-                leadingContent = { ShapeAvatar(w.name, 40.dp, MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer) },
-                trailingContent = { IconButton(onClick = { Platform.openFolder(w) }) { Icon(Icons.Outlined.FolderOpen, tr("開く")) } },
-                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            )
+    var refresh by remember { mutableIntStateOf(0) }
+    val saves = remember(refresh, inst.id, state.progress["backup"]) { state.tools.worlds(inst) }
+    val backups = remember(refresh, inst.id, state.progress["backup"]) { state.tools.backups(inst) }
+    Column {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = { pickFile(tr("ワールドの zip を選択"), listOf("zip"))?.let { state.importWorld(inst, it) } }) { Text(tr("zip から読み込む")) }
+            OutlinedButton(onClick = { Platform.openFolder(state.tools.backupDir(inst)) }) { Text(tr("バックアップフォルダ")) }
+            Spacer(Modifier.weight(1f))
+            Text(tr("起動前に自動バックアップ"))
+            Spacer(Modifier.width(8.dp))
+            Switch(inst.autoBackup, { state.saveInstance(inst.copy(autoBackup = it)) })
+        }
+        ProgressPanel(state.progress["backup"], Modifier.padding(top = 8.dp))
+        if (saves.isEmpty()) Text(tr("ワールドはまだありません"), Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        LazyColumn(Modifier.padding(top = 8.dp)) {
+            items(saves, key = { "w:" + it.name }) { w ->
+                val qp = "world:${w.name}"
+                ListItem(
+                    headlineContent = { Text(w.name) },
+                    supportingContent = { Text(java.text.SimpleDateFormat("yyyy/MM/dd HH:mm").format(java.util.Date(w.lastModified()))) },
+                    leadingContent = { ShapeAvatar(w.name, 40.dp, MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer) },
+                    trailingContent = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.FilterChip(inst.quickPlay == qp, { state.saveInstance(inst.copy(quickPlay = if (inst.quickPlay == qp) null else qp)) }, label = { Text(tr("直接起動")) })
+                            IconButton(onClick = { state.backupWorld(inst, w) }) { Icon(Icons.Outlined.Backup, tr("バックアップ")) }
+                            IconButton(onClick = { Platform.openFolder(w) }) { Icon(Icons.Outlined.FolderOpen, tr("開く")) }
+                        }
+                    },
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                )
+            }
+            if (backups.isNotEmpty()) item { Text(tr("バックアップ"), Modifier.padding(top = 16.dp, bottom = 4.dp), style = MaterialTheme.typography.titleMedium) }
+            items(backups, key = { "b:" + it.name }) { b ->
+                ListItem(
+                    headlineContent = { Text(b.nameWithoutExtension) },
+                    supportingContent = { Text(formatBytes(b.length())) },
+                    trailingContent = {
+                        Row {
+                            TextButton(onClick = { state.restoreWorld(inst, b) }) { Text(tr("復元")) }
+                            IconButton(onClick = { b.delete(); refresh++ }) { Icon(Icons.Outlined.Delete, tr("削除")) }
+                        }
+                    },
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScreenshotsTab(state: AppState, inst: Instance) {
+    val shots = remember(inst.id) { state.tools.screenshots(inst) }
+    if (shots.isEmpty()) { Text(tr("スクリーンショットはまだありません (F2 で撮影)"), color = MaterialTheme.colorScheme.onSurfaceVariant); return }
+    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Adaptive(220.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        items(shots.size, key = { shots[it].name }) { i ->
+            val f = shots[i]
+            val img = remember(f) { runCatching { org.jetbrains.skia.Image.makeFromEncoded(f.readBytes()).toComposeImageBitmap() }.getOrNull() }
+            Card(onClick = { Platform.openFolder(f) }, shape = MaterialTheme.shapes.large) {
+                if (img != null) androidx.compose.foundation.Image(img, f.name, Modifier.fillMaxWidth().aspectRatio(16f / 9f), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                Text(f.nameWithoutExtension, Modifier.padding(8.dp), style = MaterialTheme.typography.labelMedium)
+            }
         }
     }
 }
@@ -236,22 +295,54 @@ private fun InstanceSettingsTab(state: AppState, inst: Instance) {
     var jvmArgs by remember(inst.id) { mutableStateOf(inst.jvmArgs) }
     var javaPath by remember(inst.id) { mutableStateOf(inst.javaPath.orEmpty()) }
     var mc by remember(inst.id) { mutableStateOf(inst.mcVersion) }
-    val maxMem = 32768f
-    Column(Modifier.width(560.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    var group by remember(inst.id) { mutableStateOf(inst.group) }
+    var notes by remember(inst.id) { mutableStateOf(inst.notes) }
+    var server by remember(inst.id) { mutableStateOf(inst.quickPlay?.takeIf { it.startsWith("server:") }?.removePrefix("server:").orEmpty()) }
+    var iconPath by remember(inst.id) { mutableStateOf(inst.iconPath) }
+    val total = remember { state.tools.totalMemoryMb() }
+    val recommended = remember(inst.id) { state.tools.recommendedMemoryMb(inst) }
+    val maxMem = (total?.toFloat() ?: 32768f).coerceIn(2048f, 65536f)
+    Column(Modifier.width(620.dp).androidxScroll(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            InstanceIcon(inst.copy(iconPath = iconPath), 56.dp)
+            OutlinedButton(onClick = { pickFile(tr("アイコン画像を選択"), listOf("png", "jpg", "jpeg"))?.let { iconPath = it.path } }) { Text(tr("アイコンを変更")) }
+            if (iconPath != null) TextButton(onClick = { iconPath = null }) { Text(tr("既定に戻す")) }
+        }
         OutlinedTextField(name, { name = it }, label = { Text(tr("名前")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(group, { group = it }, label = { Text(tr("グループ")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Dropdown(tr("Minecraft バージョン"), state.manifest?.versions.orEmpty().map { it.id }, mc, { it }, { mc = it }, Modifier.fillMaxWidth())
-        Text(tr("メモリ: {0} MB", memory.toInt()), style = MaterialTheme.typography.labelLarge)
+        if (mc != inst.mcVersion && inst.loader != io.github.m3e.launcher.model.LoaderType.VANILLA)
+            Text(tr("保存後、Mod タブの「更新を確認」で新しいバージョン向けの Mod に切り替えられます。対応版がない Mod は無効化してください。"), color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("メモリ: {0} MB", memory.toInt()), style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+            TextButton(onClick = { memory = recommended.toFloat() }) { Text(tr("おすすめ: {0} MB", recommended)) }
+        }
         Slider(memory, { memory = (it / 512).toInt() * 512f }, valueRange = 1024f..maxMem)
+        total?.let { Text(tr("この PC のメモリ: {0} MB", it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Dropdown(tr("JVM 引数のプリセット"), io.github.m3e.launcher.core.InstanceTools.jvmPresets, io.github.m3e.launcher.core.InstanceTools.jvmPresets.firstOrNull { it.second == jvmArgs }, { tr(it.first) }, { jvmArgs = it.second }, Modifier.fillMaxWidth())
         OutlinedTextField(jvmArgs, { jvmArgs = it }, label = { Text(tr("追加の JVM 引数")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Dropdown(tr("見つかった Java"), listOf<io.github.m3e.launcher.core.DetectedJava?>(null) + state.javaInstalls, state.javaInstalls.firstOrNull { it.executable.path == javaPath },
+            { it?.let { j -> "Java ${j.version} — ${j.executable.path}" } ?: tr("自動 (おすすめ)") }, { javaPath = it?.executable?.path.orEmpty() }, Modifier.fillMaxWidth())
         OutlinedTextField(javaPath, { javaPath = it }, label = { Text(tr("Java のパス (空欄で自動)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(server, { server = it }, label = { Text(tr("起動時に接続するサーバー (例: play.example.com)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(notes, { notes = it }, label = { Text(tr("メモ")) }, minLines = 3, modifier = Modifier.fillMaxWidth())
         FilledTonalButton(onClick = {
             val changedVersion = mc != inst.mcVersion
+            val qp = when {
+                server.isNotBlank() -> "server:" + server.trim()
+                inst.quickPlay?.startsWith("server:") == true -> null
+                else -> inst.quickPlay
+            }
             state.saveInstance(inst.copy(
                 name = name, memoryMb = memory.toInt(), jvmArgs = jvmArgs, javaPath = javaPath.ifBlank { null }, mcVersion = mc,
                 installedVersionId = if (changedVersion) null else inst.installedVersionId,
                 loaderVersion = if (changedVersion) null else inst.loaderVersion,
+                group = group.trim(), notes = notes, quickPlay = qp, iconPath = iconPath,
             ))
             state.notify(tr("保存しました"))
         }) { Text(tr("保存")) }
     }
 }
+
+@Composable
+private fun Modifier.androidxScroll() = verticalScroll(rememberScrollState())

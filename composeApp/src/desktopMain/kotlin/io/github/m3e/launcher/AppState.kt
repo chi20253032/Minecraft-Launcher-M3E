@@ -41,6 +41,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import java.util.Locale
 
 enum class Destination { HOME, INSTANCES, DISCOVER, IMPORT, ACCOUNTS, SETTINGS }
@@ -58,6 +63,13 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
     var openInstanceId by mutableStateOf<String?>(null)
     /** Instance the Discover screen installs into. */
     var discoverTarget by mutableStateOf<String?>(null)
+    var discoverQuery by mutableStateOf("")
+    var showOnboarding by mutableStateOf(false)
+    fun finishOnboarding() { showOnboarding = false; updateSettings { it.copy(onboardingDone = true) } }
+
+    /** True when Mojang's servers could not be reached at startup. */
+    var offline by mutableStateOf(false)
+
 
     /** Progress of running jobs keyed by instance id (or "login", "import"). */
     val progress = mutableStateMapOf<String, Progress>()
@@ -79,6 +91,10 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
     val mods = ModManager(storage, downloader, modrinth) { cfApi }
     val modpacks = ModpackManager(storage, downloader) { cfApi }
     val importer = Importer(storage)
+    val tools = io.github.m3e.launcher.core.InstanceTools(storage)
+    val javaInstalls by lazy { java.detectInstalled() }
+    /** Set by the window: "MINIMIZE" / "CLOSE" / "RESTORE". */
+    var windowAction: (String) -> Unit = {}
     val updater = io.github.m3e.launcher.core.Updater(http, downloader, storage.cache)
     var appUpdate by mutableStateOf<io.github.m3e.launcher.core.AppUpdate?>(null); private set
 
@@ -103,19 +119,56 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
         io.github.m3e.launcher.core.Log.init(File(storage.root, "logs"))
         io.github.m3e.launcher.core.Log.i("M3E Launcher ${io.github.m3e.launcher.core.Updater.currentVersion} on ${System.getProperty("os.name")} / Java ${System.getProperty("java.version")}")
         applyLanguage()
+        showOnboarding = !settings.onboardingDone && accounts.isEmpty() && instances.isEmpty()
         if (settings.autoCheckUpdates) checkForAppUpdate(manual = false)
-        scope.launch { runCatching { manifest = mojang.manifest() }.onFailure { notify(tr("バージョン一覧を取得できません: {0}", it.message)) } }
+        scope.launch {
+            val cacheFile = File(storage.cache, "version_manifest_v2.json")
+            val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+            runCatching { manifest = mojang.manifest() }
+                .onSuccess { runCatching { cacheFile.parentFile.mkdirs(); cacheFile.writeText(json.encodeToString(VersionManifest.serializer(), manifest!!)) } }
+                .onFailure { e ->
+                    // Offline: use the copy from the last successful start so installed versions still launch.
+                    manifest = runCatching { json.decodeFromString(VersionManifest.serializer(), cacheFile.readText()) }.getOrNull()
+                    offline = true
+                    notify(if (manifest != null) tr("オフラインです。保存済みのバージョン一覧を使います") else tr("バージョン一覧を取得できません: {0}", e.message))
+                }
+        }
     }
+
+
+    /** Ctrl+K command palette. */
+    var paletteOpen by mutableStateOf(false)
+
+    /** Global shortcuts: Ctrl+K palette, Ctrl+1…6 pages, Ctrl+Enter play last instance, Esc back. */
+    fun onKey(e: androidx.compose.ui.input.key.KeyEvent): Boolean {
+        if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return false
+        val ctrl = e.isCtrlPressed || e.isMetaPressed
+        val k = e.key
+        return when {
+            ctrl && k == Key.K -> { paletteOpen = !paletteOpen; true }
+            ctrl && k in navKeys -> { destination = Destination.entries[navKeys.indexOf(k)]; openInstanceId = null; true }
+            ctrl && k == Key.Enter -> { instances.maxByOrNull { it.lastPlayed }?.let(::play); true }
+            k == Key.Escape && paletteOpen -> { paletteOpen = false; true }
+            k == Key.Escape && openInstanceId != null -> { openInstanceId = null; true }
+            else -> false
+        }
+    }
+    private val navKeys = listOf(Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six)
 
     fun notify(msg: String) { scope.launch { snackbar.showSnackbar(msg, withDismissAction = true) } }
 
-    private fun guarded(key: String?, block: suspend () -> Unit) = scope.launch {
+    private val jobs = HashMap<String, Job>()
+
+    /** Cancels a running download / install job shown in the queue. */
+    fun cancelJob(key: String) { jobs[key]?.cancel(); progress.remove(key); running[key]?.destroy() }
+
+    private fun guarded(key: String?, block: suspend () -> Unit): Job = scope.launch {
         try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) {
             io.github.m3e.launcher.core.Log.e("[$key] ${e.message}", e)
             val msg = e.message ?: e.toString()
             if (msg.length > 120 || e !is io.github.m3e.launcher.api.ApiException) errorDialog = msg else notify(msg)
-        } finally { if (key != null) progress.remove(key) }
-    }
+        } finally { if (key != null) { progress.remove(key); jobs.remove(key) } }
+    }.also { j -> if (key != null) jobs[key] = j }
 
     // ------------------------------------------------------------ settings
 
@@ -135,7 +188,7 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
     // ------------------------------------------------------------ app updates
 
     fun checkForAppUpdate(manual: Boolean) = scope.launch {
-        val u = runCatching { updater.check() }.getOrNull()
+        val u = runCatching { updater.check(beta = settings.betaUpdates) }.getOrNull()
         appUpdate = u
         if (manual) notify(if (u != null) tr("新しいバージョン {0} があります", u.version) else tr("最新のバージョンです ({0})", io.github.m3e.launcher.core.Updater.currentVersion))
     }
@@ -210,12 +263,19 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
             val (installed, version) = installer.install(inst) { progress[inst.id] = it }
             val updated = installed.copy(lastPlayed = System.currentTimeMillis())
             saveInstance(updated)
+            if (updated.autoBackup) {
+                progress[inst.id] = Progress(tr("ワールドをバックアップ中"))
+                withContext(Dispatchers.IO) { tools.backupAll(updated) }
+            }
             progress[inst.id] = Progress(tr("起動中"))
-            val cmd = launcher.buildCommand(updated, version, fresh, settings)
+            val cmd = launcher.buildCommand(updated, version, fresh, settings) + tools.quickPlayArgs(updated)
             val proc = withContext(Dispatchers.IO) { launcher.start(updated, cmd) }
             running[inst.id] = proc
             logs[inst.id] = listOf("> " + launcher.redact(cmd, fresh).joinToString(" "))
             progress.remove(inst.id)
+            io.github.m3e.launcher.core.Log.i("launched ${inst.id} (${version.id})")
+            when (settings.afterLaunch) { "MINIMIZE" -> windowAction("MINIMIZE"); "CLOSE" -> windowAction("HIDE") }
+            val startedAt = System.currentTimeMillis()
             scope.launch(Dispatchers.IO) {
                 val buf = ArrayList<String>()
                 var lastFlush = 0L
@@ -229,6 +289,8 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
                 flushLog(inst.id, buf)
                 val code = proc.waitFor()
                 running.remove(inst.id)
+                instance(inst.id)?.let { saveInstance(it.copy(playTimeMs = it.playTimeMs + (System.currentTimeMillis() - startedAt))) }
+                if (settings.afterLaunch != "KEEP" && running.isEmpty()) windowAction("RESTORE")
                 io.github.m3e.launcher.core.Log.i("${inst.id} exited with $code")
                 if (code != 0) {
                     val crash = File(storage.gameDir(updated), "crash-reports").listFiles()
@@ -284,6 +346,31 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
             io.github.m3e.launcher.core.CrashFix.OpenModsFolder -> Platform.openFolder(File(storage.gameDir(inst), "mods").apply { mkdirs() })
             io.github.m3e.launcher.core.CrashFix.Repair -> repair(inst)
         }
+    }
+
+    fun duplicateInstance(inst: Instance) = guarded(inst.id) {
+        progress[inst.id] = Progress(tr("コピー中"))
+        val copy = withContext(Dispatchers.IO) { tools.duplicate(inst, tr("{0} のコピー", inst.name)) }
+        instances.add(0, copy)
+        notify(tr("「{0}」を作成しました", copy.name))
+    }
+
+    fun backupWorld(inst: Instance, world: File) = guarded("backup") {
+        progress["backup"] = Progress(tr("ワールドをバックアップ中"))
+        val f = withContext(Dispatchers.IO) { tools.backupWorld(inst, world) }
+        notify(tr("{0} を作成しました", f.name))
+    }
+
+    fun restoreWorld(inst: Instance, zip: File) = guarded("backup") {
+        progress["backup"] = Progress(tr("復元中"))
+        val w = withContext(Dispatchers.IO) { tools.restore(inst, zip) }
+        notify(tr("「{0}」を復元しました", w.name))
+    }
+
+    fun importWorld(inst: Instance, zip: File) = guarded("backup") {
+        progress["backup"] = Progress(tr("ワールドを読み込み中"))
+        val w = withContext(Dispatchers.IO) { tools.importWorldZip(inst, zip) }
+        notify(tr("「{0}」を読み込みました", w.name))
     }
 
     fun kill(inst: Instance) { running[inst.id]?.destroy() }

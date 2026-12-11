@@ -53,7 +53,7 @@ import kotlinx.coroutines.delay
 fun DiscoverScreen(state: AppState) {
     var providerId by remember { mutableStateOf("modrinth") }
     var kind by remember { mutableStateOf(ContentKind.MOD) }
-    var query by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf(state.discoverQuery) }
     val target = state.instance(state.discoverTarget) ?: state.instances.firstOrNull()
     val results = remember { mutableStateListOf<ProjectHit>() }
     var loading by remember { mutableStateOf(false) }
@@ -79,7 +79,7 @@ fun DiscoverScreen(state: AppState) {
         Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ContentKind.entries.forEach { k -> FilterChip(kind == k, { kind = k }, label = { Text(k.label) }) }
         }
-        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), placeholder = { Text(tr("検索…")) }, leadingIcon = { Icon(Icons.Outlined.Search, null) },
+        OutlinedTextField(query, { query = it; state.discoverQuery = it }, Modifier.fillMaxWidth(), placeholder = { Text(tr("検索…")) }, leadingIcon = { Icon(Icons.Outlined.Search, null) },
             singleLine = true, shape = MaterialTheme.shapes.extraLarge)
         ProgressPanel(state.progress["modpack"], Modifier.padding(top = 8.dp))
         Box(Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp)) {

@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import io.github.m3e.launcher.AppState
+import androidx.compose.ui.graphics.toPixelMap
 import io.github.m3e.launcher.Destination
 import io.github.m3e.launcher.ui.theme.LauncherTheme
 
@@ -53,7 +54,9 @@ private val navItems = listOf(
 
 @Composable
 fun App(state: AppState) {
-    LauncherTheme(seed = Color(state.settings.seedColor.toInt()), dark = state.settings.darkTheme) {
+    val skin = if (state.settings.skinTheme) rememberRemoteImage(state.http, state.selectedAccount?.skinUrl) else null
+    val seed = androidx.compose.runtime.remember(skin, state.settings.seedColor) { skin?.let(::skinSeedColor) ?: Color(state.settings.seedColor.toInt()) }
+    LauncherTheme(seed = seed, dark = state.settings.darkTheme, highContrast = state.settings.highContrast, fontScale = state.settings.fontScale) {
         Surface(color = MaterialTheme.colorScheme.surface) {
             Box(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxSize()) {
@@ -98,6 +101,10 @@ fun App(state: AppState) {
                 }
                 SnackbarHost(state.snackbar, Modifier.align(Alignment.BottomCenter).padding(24.dp))
                 ErrorDialogs(state)
+                DownloadQueue(state, Modifier.align(Alignment.BottomEnd).padding(24.dp))
+                OfflineChip(state, Modifier.align(Alignment.TopEnd).padding(20.dp))
+                if (state.paletteOpen) CommandPalette(state)
+                if (state.showOnboarding) OnboardingDialog(state)
             }
         }
     }
@@ -160,3 +167,19 @@ private fun fixLabel(f: io.github.m3e.launcher.core.CrashFix) = when (f) {
 
 @Composable
 private fun Modifier.androidx_verticalScroll() = verticalScroll(rememberScrollState())
+
+/** Most saturated average colour of the skin's face and body, used as a theme seed. */
+internal fun skinSeedColor(img: androidx.compose.ui.graphics.ImageBitmap): Color? {
+    val px = img.toPixelMap()
+    val buckets = HashMap<Int, IntArray>()
+    for (y in 0 until minOf(32, px.height)) for (x in 0 until minOf(64, px.width)) {
+        val c = px[x, y]
+        if (c.alpha < 0.9f) continue
+        val max = maxOf(c.red, c.green, c.blue); val min = minOf(c.red, c.green, c.blue)
+        if (max - min < 0.15f || max < 0.2f) continue // skip greys and near-black
+        val key = ((c.red * 7).toInt() shl 6) or ((c.green * 7).toInt() shl 3) or (c.blue * 7).toInt()
+        buckets.getOrPut(key) { IntArray(4) }.let { it[0] += (c.red * 255).toInt(); it[1] += (c.green * 255).toInt(); it[2] += (c.blue * 255).toInt(); it[3]++ }
+    }
+    val best = buckets.values.maxByOrNull { it[3] } ?: return null
+    return Color(best[0] / best[3], best[1] / best[3], best[2] / best[3])
+}
