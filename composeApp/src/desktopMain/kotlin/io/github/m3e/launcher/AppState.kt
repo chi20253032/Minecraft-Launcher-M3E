@@ -548,9 +548,36 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
         val tmp = File(storage.cache, "modpacks/${file.fileName}")
         downloader.download(io.github.m3e.launcher.core.DownloadTask(url, tmp, file.sha1))
         val r = modpacks.import(tmp, title) { progress["modpack"] = it }
-        instances.add(0, r.instance)
-        r.manual.forEach { m -> m.manualUrl?.let(Platform::openInBrowser) }
+        val withOrigin = r.instance.copy(pack = io.github.m3e.launcher.model.PackOrigin(file.provider, file.projectId, file.versionId, file.name, r.files))
+        storage.saveInstance(withOrigin)
+        instances.add(0, withOrigin)
+        if (r.manual.isNotEmpty()) { r.manual.forEach { m -> m.manualUrl?.let(Platform::openInBrowser) }; watchDownloads(withOrigin, r.manual, ContentKind.MOD) }
         notify(tr("「{0}」をインストールしました", r.instance.name))
+    }
+
+    /** Newest recommended version of the pack the instance came from, or null when it is up to date. */
+    suspend fun checkPackUpdate(inst: Instance): ProjectFile? {
+        val origin = inst.pack ?: return null
+        val files = mods.provider(origin.provider).versions(origin.projectId, null, null, ContentKind.MODPACK)
+        val latest = io.github.m3e.launcher.api.VersionPicker.recommended(files, null) ?: return null
+        return latest.takeIf { it.versionId != origin.versionId }
+    }
+
+    /** Updates a modpack instance in place: pack files are replaced, the player's own mods, worlds and changed configs stay. */
+    fun updatePack(inst: Instance, file: ProjectFile) = guarded("modpack") {
+        val origin = inst.pack ?: return@guarded
+        val url = file.url ?: run { file.manualUrl?.let(Platform::openInBrowser); notify(tr("この Modpack はブラウザからダウンロードしてください")); return@guarded }
+        progress["modpack"] = Progress(tr("{0} をダウンロード中", file.name))
+        val tmp = File(storage.cache, "modpacks/${file.fileName}")
+        downloader.download(io.github.m3e.launcher.core.DownloadTask(url, tmp, file.sha1))
+        withContext(Dispatchers.IO) {
+            mods.snapshot(inst, "before pack update")
+            tools.backupAll(inst)
+            modpacks.removePackFiles(inst, origin.files)
+        }
+        val r = modpacks.import(tmp, into = inst) { progress["modpack"] = it }
+        saveInstance(r.instance.copy(pack = origin.copy(versionId = file.versionId, versionName = file.name, files = r.files)))
+        notify(tr("Modpack を {0} に更新しました", file.name))
     }
 
     fun exportMrpack(inst: Instance, out: File) = guarded("export") {
@@ -560,6 +587,21 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
         for ((path, meta) in idx) if (meta.provider == "modrinth") modrinth.version(meta.versionId)?.url?.let { urls[path] = it }
         modpacks.exportMrpack(inst, idx, urls, out)
         notify(tr("{0} に書き出しました", out.name))
+    }
+
+    fun exportCurseForge(inst: Instance, out: File) = guarded("export") {
+        progress["export"] = Progress(tr("書き出し中"))
+        modpacks.exportCurseForge(inst, mods.index(inst), out)
+        notify(tr("{0} に書き出しました", out.name))
+    }
+
+    fun exportServerPack(inst: Instance, out: File) = guarded("export") {
+        progress["export"] = Progress(tr("書き出し中"))
+        val idx = mods.index(inst)
+        val ids = idx.values.filter { it.provider == "modrinth" }.map { it.projectId }
+        val clientOnly = runCatching { modrinth.serverSides(ids) }.getOrDefault(emptyMap()).filterValues { it == "unsupported" }.keys
+        modpacks.exportServerPack(inst, idx, clientOnly, out)
+        notify(tr("{0} に書き出しました (クライアント専用 Mod {1} 件を除外)", out.name, clientOnly.size))
     }
 
     // ------------------------------------------------------------ import

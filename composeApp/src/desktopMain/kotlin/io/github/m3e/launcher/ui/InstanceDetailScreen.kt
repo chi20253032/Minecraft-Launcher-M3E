@@ -79,6 +79,7 @@ fun InstanceDetailScreen(state: AppState, id: String) {
     val inst = state.instance(id) ?: run { state.openInstanceId = null; return }
     var tab by remember { mutableIntStateOf(0) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { state.openInstanceId = null }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("戻る")) }
@@ -101,12 +102,13 @@ fun InstanceDetailScreen(state: AppState, id: String) {
             }
             IconButton(onClick = { state.duplicateInstance(inst) }) { Icon(Icons.Outlined.ContentCopy, tr("複製")) }
             IconButton(onClick = { Platform.openFolder(state.storage.gameDir(inst)) }) { Icon(Icons.Outlined.FolderOpen, tr("フォルダを開く")) }
-            IconButton(onClick = { saveFile(tr("Modrinth 形式で書き出し"), "${inst.name}.mrpack")?.let { state.exportMrpack(inst, it) } }) { Icon(Icons.Outlined.Upload, tr("書き出し")) }
+            IconButton(onClick = { exporting = true }) { Icon(Icons.Outlined.Upload, tr("書き出し")) }
             IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Outlined.Delete, tr("削除")) }
             Spacer(Modifier.width(8.dp))
             PlayButton(state, inst, large = true)
         }
         ProgressPanel(state.progress[inst.id], Modifier.padding(top = 12.dp))
+        if (inst.pack != null) PackUpdateCard(state, inst)
         PrimaryTabRow(selectedTabIndex = tab, Modifier.padding(top = 12.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
             tabs.forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(tr(t)) }) }
         }
@@ -122,6 +124,7 @@ fun InstanceDetailScreen(state: AppState, id: String) {
             }
         }
     }
+    if (exporting) ExportDialog(state, inst) { exporting = false }
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
         title = { Text(tr("「{0}」を削除しますか？", inst.name)) },
@@ -457,6 +460,63 @@ private fun InstanceSettingsTab(state: AppState, inst: Instance) {
             ))
             state.notify(tr("保存しました"))
         }) { Text(tr("保存")) }
+    }
+}
+
+@Composable
+private fun PackUpdateCard(state: AppState, inst: Instance) {
+    val pack = inst.pack ?: return
+    var latest by remember(inst.id, pack.versionId) { mutableStateOf<io.github.m3e.launcher.api.ProjectFile?>(null) }
+    var checked by remember(inst.id, pack.versionId) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    Card(Modifier.padding(top = 12.dp).fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(tr("Modpack: {0}", pack.versionName), Modifier.weight(1f))
+            ProgressPanel(state.progress["modpack"], Modifier.width(220.dp))
+            when {
+                latest != null -> FilledTonalButton(onClick = { state.updatePack(inst, latest!!); latest = null }) { Text(tr("{0} に更新", latest!!.name)) }
+                checked -> Text(tr("最新です"), color = MaterialTheme.colorScheme.onSecondaryContainer)
+                else -> OutlinedButton(onClick = {
+                    scope.launch { latest = runCatching { state.checkPackUpdate(inst) }.onFailure { state.notify(it.message ?: "") }.getOrNull(); checked = true }
+                }) { Text(tr("更新を確認")) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExportDialog(state: AppState, inst: Instance, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("「{0}」を書き出す", inst.name)) },
+        text = {
+            Column(Modifier.width(560.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ExportOption(tr("Modrinth 形式 (.mrpack)"), tr("M3E・Prism・Modrinth App などで読み込めます。Modrinth の Mod は URL だけを含むので小さく、それ以外は中に同梱します。")) {
+                    saveFile(tr("Modrinth 形式で書き出し"), "${inst.name}.mrpack")?.let { state.exportMrpack(inst, it); onDismiss() }
+                }
+                ExportOption(tr("CurseForge 形式 (.zip)"), tr("CurseForge アプリで読み込めます。CurseForge の Mod はファイル ID で参照し、それ以外は overrides に入れます。")) {
+                    saveFile(tr("CurseForge 形式で書き出し"), "${inst.name}.zip")?.let { state.exportCurseForge(inst, it); onDismiss() }
+                }
+                ExportOption(tr("サーバーパック (.zip)"), tr("サーバーに必要な Mod と設定だけをまとめます。Modrinth で「クライアント専用」とされた Mod は除外します。")) {
+                    saveFile(tr("サーバーパックを書き出し"), "${inst.name}-server.zip")?.let { state.exportServerPack(inst, it); onDismiss() }
+                }
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest)) {
+                    Text(tr("共有するとき: 友達には .mrpack を渡すのがおすすめです。同梱した Mod (overrides) は再配布にあたるため、公開配布する場合は各 Mod のライセンスを確認してください。ワールドやスクリーンショットは含まれません。"),
+                        Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(tr("閉じる")) } },
+    )
+}
+
+@Composable
+private fun ExportOption(title: String, desc: String, onClick: () -> Unit) {
+    androidx.compose.material3.OutlinedCard(onClick = onClick, Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
