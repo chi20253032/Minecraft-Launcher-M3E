@@ -63,7 +63,17 @@ fun SettingsScreen(state: AppState) {
             }
         }
 
+        SettingSwitch(tr("プレイヤーのスキンからテーマ色を作る"), s.skinTheme) { v -> state.updateSettings { it.copy(skinTheme = v) } }
+        SettingSwitch(tr("コンパクト表示"), s.compactLayout) { v -> state.updateSettings { it.copy(compactLayout = v) } }
+        SettingSwitch(tr("ハイコントラスト"), s.highContrast) { v -> state.updateSettings { it.copy(highContrast = v) } }
+        Text(tr("文字の大きさ: {0}%", (s.fontScale * 100).toInt()), style = MaterialTheme.typography.labelLarge)
+        ConnectedChoice(listOf(0.9f, 1f, 1.15f, 1.3f), s.fontScale, { "${(it * 100).toInt()}%" }, { v -> state.updateSettings { it.copy(fontScale = v) } })
+
         Text(tr("ゲーム"), style = MaterialTheme.typography.titleLarge)
+        Text(tr("ゲーム起動後のランチャー"), style = MaterialTheme.typography.labelLarge)
+        ConnectedChoice(listOf("KEEP", "MINIMIZE", "CLOSE"), s.afterLaunch,
+            { when (it) { "MINIMIZE" -> tr("最小化"); "CLOSE" -> tr("隠す (終了時に戻る)"); else -> tr("そのまま") } },
+            { v -> state.updateSettings { it.copy(afterLaunch = v) } })
         Text(tr("既定のメモリ: {0} MB", memory.toInt()))
         Slider(memory, { memory = (it / 512).toInt() * 512f }, valueRange = 1024f..32768f,
             onValueChangeFinished = { state.updateSettings { it.copy(defaultMemoryMb = memory.toInt()) } })
@@ -97,11 +107,21 @@ fun SettingsScreen(state: AppState) {
             androidx.compose.material3.Switch(s.autoCheckUpdates, { v -> state.updateSettings { it.copy(autoCheckUpdates = v) } })
             Text(tr("起動時にアップデートを確認"), Modifier.padding(start = 12.dp))
         }
+        SettingSwitch(tr("ベータ版のアップデートも受け取る"), s.betaUpdates) { v -> state.updateSettings { it.copy(betaUpdates = v) } }
+        OutlinedButton(onClick = { state.showOnboarding = true }) { Text(tr("はじめにガイドをもう一度見る")) }
 
         Text(tr("データ"), style = MaterialTheme.typography.titleLarge)
         Text(tr("ログイン情報の保存先: {0}", state.storage.secrets.name), style = MaterialTheme.typography.bodySmall)
         Text(state.storage.root.path, style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = { Platform.openFolder(state.storage.root) }) { Text(tr("データフォルダを開く")) }
+    }
+}
+
+@Composable
+private fun SettingSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        androidx.compose.material3.Switch(checked, onChange)
+        Text(label, Modifier.padding(start = 12.dp))
     }
 }
 

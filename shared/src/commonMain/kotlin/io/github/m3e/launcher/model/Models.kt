@@ -47,7 +47,34 @@ data class Instance(
     val createdAt: Long = 0,
     val lastPlayed: Long = 0,
     val importedFrom: String? = null,
+    val notes: String = "",
+    val group: String = "",
+    /** Path of a custom icon image (png), or null for the generated shape avatar. */
+    val iconPath: String? = null,
+    val playTimeMs: Long = 0,
+    /** Join on launch: "world:<folder>" or "server:<host[:port]>". */
+    val quickPlay: String? = null,
+    /** Zip worlds into backups/ before each launch. */
+    val autoBackup: Boolean = false,
+    /** Modpack this instance came from, to offer pack updates. */
+    val pack: PackOrigin? = null,
 )
+
+@Serializable
+data class PackOrigin(
+    val provider: String,
+    val projectId: String,
+    val versionId: String,
+    val versionName: String,
+    /** Files (relative to the game dir) that the pack installed; replaced on update. */
+    val files: List<String> = emptyList(),
+)
+
+@Serializable
+data class ModSet(val name: String, val projects: List<SavedProject>)
+
+@Serializable
+data class SavedProject(val provider: String, val id: String, val title: String, val kind: String = "MOD", val iconUrl: String? = null)
 
 @Serializable
 data class Settings(
@@ -65,6 +92,23 @@ data class Settings(
     val autoCheckUpdates: Boolean = true,
     /** User accepted the risks of the compatibility login (used only when no Azure client ID is set). */
     val compatLoginAccepted: Boolean = false,
+    /** KEEP, MINIMIZE or CLOSE the launcher window once the game starts. */
+    val afterLaunch: String = "KEEP",
+    val fontScale: Float = 1f,
+    val highContrast: Boolean = false,
+    val compactLayout: Boolean = false,
+    /** Derive the theme colour from the signed-in player's skin. */
+    val skinTheme: Boolean = false,
+    val onboardingDone: Boolean = false,
+    /** Offer pre-release launcher updates. */
+    val betaUpdates: Boolean = false,
+    val favorites: List<SavedProject> = emptyList(),
+    val recent: List<SavedProject> = emptyList(),
+    val modSets: List<ModSet> = emptyList(),
+    /** Instance sort: RECENT, NAME, VERSION, PLAYTIME. */
+    val instanceSort: String = "RECENT",
+    /** World backups kept per world. */
+    val backupKeep: Int = 10,
 )
 
 /** Mod metadata stored next to installed files (mods/.m3e/<file>.json). */

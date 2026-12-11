@@ -1,0 +1,82 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:CrashAnalyzer.kt$CrashAnalyzer$"Incompatible mod set" in text || "Incompatible mods found" in text || "breaks" in text &amp;&amp; "fabric" in text.lowercase()</ID>
+    <ID>ComplexCondition:GameInstaller.kt$GameInstaller$!(name.endsWith(".so") || name.endsWith(".dll") || name.endsWith(".dylib") || name.endsWith(".jnilib"))</ID>
+    <ID>ComplexCondition:Updater.kt$Updater$r.draft || (r.prerelease &amp;&amp; !beta) || compareVersions(latest, current) &lt;= 0</ID>
+    <ID>CyclomaticComplexMethod:App.kt$@Composable fun App(state: AppState)</ID>
+    <ID>CyclomaticComplexMethod:AppState.kt$AppState$fun play(inst: Instance)</ID>
+    <ID>CyclomaticComplexMethod:CrashAnalyzer.kt$CrashAnalyzer$fun analyze(log: List&lt;String&gt;, crashReport: File?): List&lt;Diagnosis&gt;</ID>
+    <ID>CyclomaticComplexMethod:DiscoverScreen.kt$@Composable fun DiscoverScreen(state: AppState)</ID>
+    <ID>CyclomaticComplexMethod:DiscoverScreen.kt$@Composable private fun VersionsPane(state: AppState, hit: ProjectHit, kind: ContentKind, target: Instance?, onDismiss: () -&gt; Unit)</ID>
+    <ID>CyclomaticComplexMethod:GameInstaller.kt$GameInstaller$private fun extractNatives(natives: List&lt;LibraryFile&gt;, dir: File)</ID>
+    <ID>CyclomaticComplexMethod:HomeScreen.kt$@Composable fun PlayButton(state: AppState, inst: Instance, large: Boolean)</ID>
+    <ID>CyclomaticComplexMethod:InstanceDetailScreen.kt$@Composable fun InstanceDetailScreen(state: AppState, id: String)</ID>
+    <ID>CyclomaticComplexMethod:InstanceDetailScreen.kt$@Composable private fun ContentTab(state: AppState, inst: Instance, kind: ContentKind)</ID>
+    <ID>CyclomaticComplexMethod:InstanceDetailScreen.kt$@Composable private fun InstanceSettingsTab(state: AppState, inst: Instance)</ID>
+    <ID>CyclomaticComplexMethod:InstancesScreen.kt$@Composable fun InstancesScreen(state: AppState)</ID>
+    <ID>CyclomaticComplexMethod:LocalServer.kt$LocalServer$suspend fun prepare(inst: Instance, memoryMb: Int, onProgress: (Progress) -&gt; Unit): List&lt;String&gt;</ID>
+    <ID>CyclomaticComplexMethod:ModManager.kt$ModManager$suspend fun install(inst: Instance, file: ProjectFile, kind: ContentKind, title: String): InstallResult</ID>
+    <ID>CyclomaticComplexMethod:ModMetadata.kt$ModMetadata$internal fun forge(jar: File, toml: String): ModInfo</ID>
+    <ID>CyclomaticComplexMethod:ModMetadata.kt$ModMetadata$private fun readEntries(jar: File, bytes: ByteArray, depth: Int = 0): ModInfo?</ID>
+    <ID>CyclomaticComplexMethod:ModpackManager.kt$ModpackManager$suspend fun exportMrpack(inst: Instance, index: Map&lt;String, InstalledContent&gt;, modrinthUrls: Map&lt;String, String&gt;, out: File)</ID>
+    <ID>CyclomaticComplexMethod:Servers.kt$Nbt$private fun readPayload(i: DataInputStream, type: Int): Tag</ID>
+    <ID>CyclomaticComplexMethod:Servers.kt$Nbt$private fun writePayload(o: DataOutputStream, t: Tag)</ID>
+    <ID>CyclomaticComplexMethod:VersionJson.kt$fun resolveLibraries(json: JsonObject, libDir: File): List&lt;LibraryFile&gt;</ID>
+    <ID>EmptyElseBlock:Downloader.kt$if (n &lt; 0) break</ID>
+    <ID>EmptyElseBlock:ModpackManager.kt$if (n &lt; 0) break</ID>
+    <ID>EmptyElseBlock:Servers.kt$Nbt$if (t == 0) break</ID>
+    <ID>EmptyElseBlock:Servers.kt$ServerPing$if (b and 0x80 == 0) return r</ID>
+    <ID>EmptyElseBlock:Servers.kt$ServerPing$if (x and 0x7F.inv() == 0) { write(x); return }</ID>
+    <ID>InstanceOfCheckForException:AppState.kt$AppState$e !is io.github.m3e.launcher.api.ApiException</ID>
+    <ID>LongMethod:AppState.kt$AppState$fun play(inst: Instance)</ID>
+    <ID>LongParameterList:Importer.kt$Importer$(src: SourceLauncher, name: String, mc: String?, loader: LoaderType, lv: String?, gameDir: File)</ID>
+    <ID>LoopWithTooManyJumpStatements:App.kt$for</ID>
+    <ID>LoopWithTooManyJumpStatements:Downloader.kt$Downloader$while</ID>
+    <ID>LoopWithTooManyJumpStatements:GameInstaller.kt$GameInstaller$for</ID>
+    <ID>LoopWithTooManyJumpStatements:ModManager.kt$ModManager$for</ID>
+    <ID>LoopWithTooManyJumpStatements:ModManager.kt$ModManager$while</ID>
+    <ID>LoopWithTooManyJumpStatements:ModMetadata.kt$ModMetadata$for</ID>
+    <ID>LoopWithTooManyJumpStatements:ModpackManager.kt$ModpackManager$for</ID>
+    <ID>LoopWithTooManyJumpStatements:VersionJson.kt$for</ID>
+    <ID>MaxLineLength:App.kt$androidx.compose.foundation.layout</ID>
+    <ID>MaxLineLength:App.kt$androidx.compose.material3.TextButton({ io.github.m3e.launcher.core.Platform.openFolder(io.github.m3e.launcher.core.Log.path?.parentFile ?: return@TextButton) }) { Text(tr("ログを開く")) }</ID>
+    <ID>MaxLineLength:AppState.kt$AppState$idx["${kind.folder.ifEmpty { "mods" }}/$name"] = io.github.m3e.launcher.model.InstalledContent(name, pf.provider, pf.projectId, pf.versionId, pf.name, pf.name, pf.sha1, kind.folder.ifEmpty { "mods" })</ID>
+    <ID>MaxLineLength:DiscoverScreen.kt$Icon(if (fav) Icons.Filled.Star else Icons.Outlined.StarOutline, tr("お気に入り"), tint = if (fav) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Unspecified)</ID>
+    <ID>MaxLineLength:InstanceDetailScreen.kt$ContentRow(c, updates.firstOrNull { it.content.baseName == c.baseName }, onToggle = { state.mods.setEnabled(inst, c, it); refresh++ }, onDelete = { state.mods.delete(inst, c); refresh++ })</ID>
+    <ID>MaxLineLength:InstanceDetailScreen.kt$Dropdown(tr("JVM 引数のプリセット"), io.github.m3e.launcher.core.InstanceTools.jvmPresets, io.github.m3e.launcher.core.InstanceTools.jvmPresets.firstOrNull { it.second == jvmArgs }, { tr(it.first) }, { jvmArgs = it.second }, Modifier.fillMaxWidth())</ID>
+    <ID>MaxLineLength:InstanceDetailScreen.kt$androidx.compose.foundation.lazy.grid</ID>
+    <ID>MaxLineLength:InstanceDetailScreen.kt$androidx.compose.material3.FilterChip(inst.quickPlay == qp, { state.saveInstance(inst.copy(quickPlay = if (inst.quickPlay == qp) null else qp)) }, label = { Text(tr("直接起動")) })</ID>
+    <ID>MaxLineLength:InstanceTools.kt$InstanceTools.Companion$"G1GC 最適化 (Mod 多め向け)" to "-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20 -XX:InitiatingHeapOccupancyPercent=15"</ID>
+    <ID>MaxLineLength:InstancesScreen.kt$LazyVerticalGrid</ID>
+    <ID>MaxLineLength:Servers.kt$Nbt$is Num -&gt; when (t.type) { 1 -&gt; o.writeByte(t.v.toInt()); 2 -&gt; o.writeShort(t.v.toInt()); 3 -&gt; o.writeInt(t.v.toInt()); 4 -&gt; o.writeLong(t.v.toLong()); 5 -&gt; o.writeFloat(t.v.toFloat()); else -&gt; o.writeDouble(t.v.toDouble()) }</ID>
+    <ID>MaxLineLength:Servers.kt$ServerPing$private fun DataInputStream.readVarInt(): Int</ID>
+    <ID>MaxLineLength:ServersTab.kt$val img = remember(fav) { fav?.substringAfter("base64,")?.let { b -&gt; runCatching { org.jetbrains.skia.Image.makeFromEncoded(java.util.Base64.getMimeDecoder().decode(b)).toComposeImageBitmap() }.getOrNull() } }</ID>
+    <ID>MaxLineLength:SkinPreview.kt$if (!legacy) { add(Part(32, 36, 8, 12, 4, 8)); add(Part(44 + a + 4, 36, a, 12, 12, 8)); add(Part(60 - (4 - a), 52, a, 12, armX, 8)); add(Part(12, 36, 4, 12, 8, 20)); add(Part(12, 52, 4, 12, 4, 20)) }</ID>
+    <ID>MaxLineLength:SkinPreview.kt$withMirror(p.dx * u + p.w * u / 2) { drawImage(img, IntOffset(p.sx, p.sy), IntSize(p.w, p.h), IntOffset((p.dx * u).toInt(), (p.dy * u).toInt()), IntSize((p.w * u).toInt(), (p.h * u).toInt()), filterQuality = FilterQuality.None) }</ID>
+    <ID>MaxLineLength:SkinPreview.kt$}</ID>
+    <ID>NestedBlockDepth:GameInstaller.kt$GameInstaller$private fun extractNatives(natives: List&lt;LibraryFile&gt;, dir: File)</ID>
+    <ID>NestedBlockDepth:InstanceTools.kt$InstanceTools$private fun extractWorld(zip: File, saves: File): File</ID>
+    <ID>NestedBlockDepth:ModManager.kt$ModManager$fun rollback(inst: Instance, snap: File)</ID>
+    <ID>NestedBlockDepth:ModManager.kt$ModManager$fun snapshot(inst: Instance, label: String): File</ID>
+    <ID>ReturnCount:App.kt$@Composable internal fun Modifier.sharedInstance(id: String): Modifier</ID>
+    <ID>ReturnCount:AppState.kt$AppState$suspend fun checkPackUpdate(inst: Instance): ProjectFile?</ID>
+    <ID>ReturnCount:Downloader.kt$Downloader$private fun isValid(t: DownloadTask, verifyHashes: Boolean = true): Boolean</ID>
+    <ID>ReturnCount:GameInstaller.kt$GameInstaller$private suspend fun installAssets(json: JsonObject, fullCheck: Boolean, onProgress: (Progress) -&gt; Unit): Pair&lt;String, File&gt;</ID>
+    <ID>ReturnCount:Importer.kt$Importer$private fun scanOfficial(root: File): List&lt;ImportCandidate&gt;</ID>
+    <ID>ReturnCount:InstanceTools.kt$InstanceTools.Companion$fun versionAtLeast(v: String, major: Int, minor: Int): Boolean</ID>
+    <ID>ReturnCount:JavaManager.kt$JavaManager$suspend fun ensureRuntime(component: String, onProgress: (Progress) -&gt; Unit): File</ID>
+    <ID>ReturnCount:Servers.kt$ServerPing$fun resolve(address: String): Pair&lt;String, Int&gt;</ID>
+    <ID>ReturnCount:Servers.kt$ServersDat$fun read(gameDir: File): List&lt;ServerEntry&gt;</ID>
+    <ID>ReturnCount:Updater.kt$Updater$suspend fun check(current: String = currentVersion, beta: Boolean = false): AppUpdate?</ID>
+    <ID>ReturnCount:Updater.kt$Updater.Companion$fun compareVersions(a: String, b: String): Int</ID>
+    <ID>ReturnCount:VersionJson.kt$Rules$private fun matches(rule: JsonObject): Boolean</ID>
+    <ID>ThrowsCount:GameInstaller.kt$GameInstaller$private suspend fun installForgeLike(inst: Instance, onProgress: (Progress) -&gt; Unit): String</ID>
+    <ID>TooGenericExceptionCaught:AppState.kt$AppState$e: Throwable</ID>
+    <ID>TooGenericExceptionCaught:Downloader.kt$Downloader$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:InstanceDetailScreen.kt$e: Exception</ID>
+    <ID>UnusedParameter:ModManager.kt$ModManager$inst: Instance</ID>
+    <ID>UseCheckOrError:Downloader.kt$Downloader$throw IllegalStateException("HTTP ${res.status.value}")</ID>
+  </CurrentIssues>
+</SmellBaseline>

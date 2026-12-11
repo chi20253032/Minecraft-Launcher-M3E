@@ -20,12 +20,19 @@ class Updater(private val http: HttpClient, private val downloader: Downloader, 
     )
     @Serializable private data class Asset(val name: String, @SerialName("browser_download_url") val url: String)
 
-    suspend fun check(current: String = currentVersion): AppUpdate? {
-        val res = http.get("https://api.github.com/repos/$REPOSITORY/releases/latest") { header("Accept", "application/vnd.github+json") }
-        if (!res.status.isSuccess()) return null // no releases yet, private repository, or offline
-        val r = res.body<Release>()
+    /** @param beta also offer pre-releases (the beta channel). */
+    suspend fun check(current: String = currentVersion, beta: Boolean = false): AppUpdate? {
+        val r = if (beta) {
+            val res = http.get("https://api.github.com/repos/$REPOSITORY/releases?per_page=10") { header("Accept", "application/vnd.github+json") }
+            if (!res.status.isSuccess()) return null
+            res.body<List<Release>>().filter { !it.draft }.maxWithOrNull { a, b -> compareVersions(a.tag.removePrefix("v"), b.tag.removePrefix("v")) } ?: return null
+        } else {
+            val res = http.get("https://api.github.com/repos/$REPOSITORY/releases/latest") { header("Accept", "application/vnd.github+json") }
+            if (!res.status.isSuccess()) return null // no releases yet, private repository, or offline
+            res.body<Release>()
+        }
         val latest = r.tag.removePrefix("v")
-        if (r.draft || r.prerelease || compareVersions(latest, current) <= 0) return null
+        if (r.draft || (r.prerelease && !beta) || compareVersions(latest, current) <= 0) return null
         val ext = when (Platform.os) { Os.WINDOWS -> ".msi"; Os.MAC -> ".dmg"; Os.LINUX -> ".deb" }
         val asset = r.assets.firstOrNull { it.name.endsWith(ext) }
         return AppUpdate(latest, r.body.orEmpty(), r.htmlUrl, asset?.name, asset?.url)
@@ -33,6 +40,8 @@ class Updater(private val http: HttpClient, private val downloader: Downloader, 
 
     /** Downloads the installer and opens it. The caller should exit the app afterwards. */
     suspend fun install(u: AppUpdate, onProgress: (Progress) -> Unit) {
+        // Portable copies are updated by downloading the new zip, not by running an installer.
+        if (Storage.portableDir() != null) { Platform.openInBrowser(u.pageUrl); return }
         val url = u.assetUrl ?: run { Platform.openInBrowser(u.pageUrl); return }
         val file = File(cacheDir, "updates/${u.assetName}")
         onProgress(Progress(tr("アップデートをダウンロード中")))
@@ -55,6 +64,12 @@ class Updater(private val http: HttpClient, private val downloader: Downloader, 
             for (i in 0 until maxOf(pa.size, pb.size)) {
                 val c = (pa.getOrElse(i) { 0 }).compareTo(pb.getOrElse(i) { 0 })
                 if (c != 0) return c
+            }
+            if ('-' in a && '-' in b) { // beta.2 > beta.1, rc > beta
+                val sa = a.substringAfter('-'); val sb = b.substringAfter('-')
+                val na = sa.substringAfterLast('.').toIntOrNull(); val nb = sb.substringAfterLast('.').toIntOrNull()
+                if (na != null && nb != null && sa.substringBeforeLast('.') == sb.substringBeforeLast('.')) return na.compareTo(nb)
+                return sa.compareTo(sb)
             }
             return (if ('-' in a) 0 else 1).compareTo(if ('-' in b) 0 else 1)
         }

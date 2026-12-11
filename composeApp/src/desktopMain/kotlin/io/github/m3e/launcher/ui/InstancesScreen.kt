@@ -45,6 +45,17 @@ import io.github.m3e.launcher.model.LoaderType
 @Composable
 fun InstancesScreen(state: AppState) {
     var creating by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val compact = state.settings.compactLayout
+    val sorted = state.instances.filter { query.isBlank() || query.lowercase() in (it.name + " " + it.mcVersion + " " + it.group).lowercase() }.let { list ->
+        when (state.settings.instanceSort) {
+            "NAME" -> list.sortedBy { it.name.lowercase() }
+            "VERSION" -> list.sortedByDescending { it.mcVersion }
+            "PLAYTIME" -> list.sortedByDescending { it.playTimeMs }
+            else -> list.sortedByDescending { maxOf(it.lastPlayed, it.createdAt) }
+        }
+    }
+    val groups = sorted.groupBy { it.group }.toSortedMap(compareBy { if (it.isBlank()) "\uFFFF" else it.lowercase() })
     Box(Modifier.fillMaxSize()) {
         Column {
             ScreenTitle(tr("インスタンス"), tr("{0} 個", state.instances.size)) {
@@ -53,12 +64,22 @@ fun InstancesScreen(state: AppState) {
                 }
             }
             ProgressPanel(state.progress["modpack"], Modifier.padding(bottom = 12.dp))
-            LazyVerticalGrid(GridCells.Adaptive(240.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                items(state.instances, key = { it.id }) { inst ->
+            Row(Modifier.padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(query, { query = it }, placeholder = { Text(tr("インスタンスを検索")) }, singleLine = true, modifier = Modifier.weight(1f))
+                ConnectedChoice(listOf("RECENT", "NAME", "VERSION", "PLAYTIME"), state.settings.instanceSort,
+                    { when (it) { "NAME" -> tr("名前"); "VERSION" -> tr("バージョン"); "PLAYTIME" -> tr("プレイ時間"); else -> tr("最近") } },
+                    { v -> state.updateSettings { it.copy(instanceSort = v) } })
+            }
+            LazyVerticalGrid(GridCells.Adaptive(if (compact) 190.dp else 240.dp), horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 16.dp)) {
+              groups.forEach { (group, list) ->
+                if (groups.size > 1 || group.isNotBlank()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }, key = "g:$group") {
+                    Text(group.ifBlank { tr("グループなし") }, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
+                }
+                items(list, key = { it.id }) { inst ->
                     ElevatedCard(onClick = { state.openInstanceId = inst.id }, shape = MaterialTheme.shapes.large) {
-                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(Modifier.padding(if (compact) 12.dp else 20.dp), verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                ShapeAvatar(inst.name, 56.dp)
+                                InstanceIcon(inst, if (compact) 40.dp else 56.dp)
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(inst.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -74,6 +95,7 @@ fun InstancesScreen(state: AppState) {
                         }
                     }
                 }
+              }
             }
         }
         MediumExtendedFloatingActionButton(
@@ -96,6 +118,7 @@ fun CreateInstanceDialog(state: AppState, onDismiss: () -> Unit) {
     val loaderVersions = remember { mutableStateListOf<String>() }
     var loaderVersion by remember { mutableStateOf<String?>(null) }
     var loadingLoaders by remember { mutableStateOf(false) }
+    var withApi by remember { mutableStateOf(true) }
 
     LaunchedEffect(mc, loader) {
         loaderVersions.clear(); loaderVersion = null
@@ -123,6 +146,11 @@ fun CreateInstanceDialog(state: AppState, onDismiss: () -> Unit) {
                 if (loader != LoaderType.VANILLA) {
                     if (!loadingLoaders && loaderVersions.isEmpty()) Text(tr("このバージョンに対応する {0} はありません", loader.displayName), color = MaterialTheme.colorScheme.error)
                     Dropdown(tr("{0} バージョン", loader.displayName), loaderVersions, loaderVersion, { it }, { loaderVersion = it }, Modifier.fillMaxWidth(), enabled = !loadingLoaders)
+                    state.apiProjectFor(loader)?.let { (_, title) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(withApi, { withApi = it }); Text(tr("{0} も入れる (ほとんどの Mod に必要)", title))
+                        }
+                    }
                 }
                 Spacer(Modifier.height(4.dp))
             }
@@ -130,7 +158,7 @@ fun CreateInstanceDialog(state: AppState, onDismiss: () -> Unit) {
         confirmButton = {
             TextButton(
                 enabled = mc != null && (loader == LoaderType.VANILLA || loaderVersion != null),
-                onClick = { state.createInstance(name.ifBlank { mc!! }, mc!!, loader, loaderVersion); onDismiss() },
+                onClick = { state.createInstance(name.ifBlank { mc!! }, mc!!, loader, loaderVersion, withApi && state.apiProjectFor(loader) != null); onDismiss() },
             ) { Text(tr("作成")) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(tr("キャンセル")) } },

@@ -41,7 +41,7 @@ class JavaManager(private val storage: Storage, private val http: HttpClient, pr
                 "link" -> links += target to v.str("target")!!
             }
         }
-        downloader.downloadAll("Java ($component)", tasks, onProgress)
+        downloader.downloadAll("Java ($component)", tasks, onProgress = onProgress)
         if (Platform.os != Os.WINDOWS) for ((link, target) in links) runCatching {
             link.parentFile.mkdirs(); link.delete()
             Files.createSymbolicLink(link.toPath(), java.nio.file.Paths.get(target))
@@ -58,4 +58,26 @@ class JavaManager(private val storage: Storage, private val http: HttpClient, pr
     }
 
     fun systemJava(): File = File(System.getProperty("java.home"), if (Platform.os == Os.WINDOWS) "bin/javaw.exe" else "bin/java")
+
+    /** Java installations found on this machine: JAVA_HOME, PATH and the usual install folders. */
+    fun detectInstalled(): List<DetectedJava> {
+        val homes = linkedSetOf<File>()
+        System.getenv("JAVA_HOME")?.let { homes += File(it) }
+        System.getenv("PATH").orEmpty().split(File.pathSeparator).map(::File).filter { File(it, if (Platform.os == Os.WINDOWS) "java.exe" else "java").isFile }
+            .forEach { homes += it.canonicalFile.parentFile }
+        val roots = when (Platform.os) {
+            Os.WINDOWS -> listOf("C:/Program Files/Java", "C:/Program Files/Eclipse Adoptium", "C:/Program Files/Microsoft", "C:/Program Files/Zulu", "C:/Program Files/BellSoft")
+            Os.MAC -> listOf("/Library/Java/JavaVirtualMachines", System.getProperty("user.home") + "/Library/Java/JavaVirtualMachines")
+            Os.LINUX -> listOf("/usr/lib/jvm", "/usr/java", "/opt/java", System.getProperty("user.home") + "/.sdkman/candidates/java")
+        }
+        roots.map(::File).flatMap { it.listFiles().orEmpty().toList() }.forEach { homes += if (File(it, "Contents/Home").isDirectory) File(it, "Contents/Home") else it }
+        storage.runtimes.listFiles().orEmpty().forEach { homes += javaExecutable(it).parentFile.parentFile }
+        return homes.mapNotNull { h ->
+            val exe = File(h, if (Platform.os == Os.WINDOWS) "bin/javaw.exe" else "bin/java").takeIf { it.isFile } ?: return@mapNotNull null
+            val release = File(h, "release").takeIf { it.isFile }?.readLines()?.firstOrNull { it.startsWith("JAVA_VERSION=") }?.substringAfter('=')?.trim('"')
+            DetectedJava(exe, release ?: "?")
+        }.distinctBy { it.executable.canonicalPath }
+    }
 }
+
+data class DetectedJava(val executable: File, val version: String)

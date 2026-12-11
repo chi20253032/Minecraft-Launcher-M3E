@@ -5,6 +5,16 @@ plugins {
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.kotlinSerialization)
+    alias(libs.plugins.detekt)
+}
+
+detekt {
+    // Static checks. Existing findings are recorded in the baseline; new code must not add more.
+    source.setFrom("src/commonMain/kotlin", "src/desktopMain/kotlin")
+    config.setFrom(rootProject.file("config/detekt.yml"))
+    buildUponDefaultConfig = true
+    baseline = file("detekt-baseline.xml")
+    parallel = true
 }
 
 val appVersion = providers.gradleProperty("appVersion").get()
@@ -19,6 +29,7 @@ kotlin {
             languageSettings.optIn("androidx.compose.material3.ExperimentalMaterial3Api")
         }
         commonMain.dependencies {
+            implementation(project(":shared"))
             implementation(compose.runtime)
             implementation(compose.foundation)
             implementation(compose.ui)
@@ -43,6 +54,7 @@ kotlin {
                 implementation(kotlin("test"))
                 implementation(libs.ktor.client.mock)
                 implementation(libs.coroutines.test)
+                implementation(compose.desktop.uiTestJUnit4)
             }
         }
     }
@@ -55,9 +67,9 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "M3E Launcher"
-            packageVersion = appVersion
+            packageVersion = appVersion.substringBefore("-") // installers need a plain x.y.z
             description = "Material 3 Expressive Minecraft launcher"
-            modules("java.net.http", "jdk.crypto.ec", "java.sql")
+            modules("java.net.http", "jdk.crypto.ec", "java.sql", "java.naming", "jdk.naming.dns", "java.management", "jdk.management")
             windows {
                 menu = true
                 shortcut = true

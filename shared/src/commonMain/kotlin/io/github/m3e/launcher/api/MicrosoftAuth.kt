@@ -5,6 +5,7 @@ import io.github.m3e.launcher.i18n.tr
 import io.github.m3e.launcher.model.Account
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.statement.bodyAsText
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
@@ -92,7 +93,15 @@ class MicrosoftAuth(private val http: HttpClient, clientId: String, private val 
             append("scope", scope)
             if (method == AuthMethod.COMPAT) append("response_type", "device_code")
         })
-        if (!res.status.isSuccess()) throw ApiException(tr("デバイスコードの取得に失敗しました: {0}", res.status), res.status.value)
+        if (!res.status.isSuccess()) {
+            val body = runCatching { res.bodyAsText() }.getOrDefault("")
+            throw ApiException(
+                if (method == AuthMethod.COMPAT && (res.status.value in listOf(400, 401, 403) || "unauthorized_client" in body || "invalid_client" in body))
+                    tr("互換ログインの方式が Microsoft 側で使えなくなった可能性があります ({0})。通信環境に問題がなければ、自分の Azure クライアント ID を設定してください", res.status.value)
+                else tr("デバイスコードの取得に失敗しました: {0}", res.status),
+                res.status.value,
+            )
+        }
         return res.body()
     }
 
@@ -176,7 +185,10 @@ class MicrosoftAuth(private val http: HttpClient, clientId: String, private val 
             contentType(ContentType.Application.Json)
             setBody(buildJsonObject { put("identityToken", "XBL3.0 x=$uhs;$xstsToken") })
         }
-        if (mc.status.value == 403) throw ApiException(tr("この Azure アプリは Minecraft API の利用が承認されていません (403)。Mojang の申請フォームから承認を受けてください"))
+        if (mc.status.value == 403) throw ApiException(
+            if (method == AuthMethod.COMPAT) tr("互換ログインが Minecraft 側で拒否されました (403)。方式が塞がれた可能性があります。自分の Azure クライアント ID の利用を検討してください")
+            else tr("この Azure アプリは Minecraft API の利用が承認されていません (403)。Mojang の申請フォームから承認を受けてください"))
+        if (mc.status.value == 429) throw ApiException(tr("ログインの試行が多すぎます。数分待ってからやり直してください"))
         if (!mc.status.isSuccess()) throw ApiException(tr("Minecraft へのログインに失敗しました: {0}", mc.status))
         val login = mc.body<McLogin>()
 

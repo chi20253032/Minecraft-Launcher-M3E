@@ -17,11 +17,26 @@ import java.nio.file.attribute.PosixFilePermission
  *   root/instances/<id>/instance.json, minecraft/    (per-instance game dir)
  */
 class Storage(
-    val root: File = File(System.getenv("M3E_LAUNCHER_HOME") ?: File(Platform.dataHome, "M3ELauncher").path),
+    val root: File = defaultRoot(),
     secretStore: SecretStore? = null,
 ) {
-    /** Where account tokens live (OS keychain when available). */
-    val secrets: SecretStore by lazy { secretStore ?: SecretStore.forPlatform(root) }
+    /** Where account tokens live (OS keychain when available; a file next to the data in portable mode). */
+    val secrets: SecretStore by lazy { secretStore ?: if (portableDir() != null && root == defaultRoot()) FileSecretStore(root) else SecretStore.forPlatform(root) }
+
+    companion object {
+        /** M3E_LAUNCHER_HOME, then portable mode, then the per-user data folder. */
+        fun defaultRoot(): File =
+            System.getenv("M3E_LAUNCHER_HOME")?.let(::File) ?: portableDir()?.let { File(it, "data") } ?: File(Platform.dataHome, "M3ELauncher")
+
+        /**
+         * Portable mode: a file named "portable.txt" next to the launcher executable (or one or two folders up,
+         * for the Linux bin/ layout and macOS app bundles) keeps all data in a "data" folder beside it.
+         */
+        fun portableDir(): File? {
+            val exe = System.getProperty("jpackage.app-path")?.let(::File) ?: return null
+            return generateSequence(exe.parentFile) { it.parentFile }.take(4).firstOrNull { File(it, "portable.txt").isFile }
+        }
+    }
 
     val versions = File(root, "versions")
     val libraries = File(root, "libraries")

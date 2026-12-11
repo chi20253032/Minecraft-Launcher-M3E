@@ -41,11 +41,17 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.TimeUnit
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import java.util.Locale
 
 enum class Destination { HOME, INSTANCES, DISCOVER, IMPORT, ACCOUNTS, SETTINGS }
 
-class AppState(private val scope: CoroutineScope, val storage: Storage = Storage()) {
+class AppState(internal val scope: CoroutineScope, val storage: Storage = Storage()) {
     val http = createHttpClient()
     val snackbar = SnackbarHostState()
 
@@ -58,6 +64,13 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
     var openInstanceId by mutableStateOf<String?>(null)
     /** Instance the Discover screen installs into. */
     var discoverTarget by mutableStateOf<String?>(null)
+    var discoverQuery by mutableStateOf("")
+    var showOnboarding by mutableStateOf(false)
+    fun finishOnboarding() { showOnboarding = false; updateSettings { it.copy(onboardingDone = true) } }
+
+    /** True when Mojang's servers could not be reached at startup. */
+    var offline by mutableStateOf(false)
+
 
     /** Progress of running jobs keyed by instance id (or "login", "import"). */
     val progress = mutableStateMapOf<String, Progress>()
@@ -67,11 +80,11 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
     var deviceCode by mutableStateOf<DeviceCode?>(null); private set
     private var loginJob: Job? = null
 
-    private val mojang = MojangApi(http)
+    internal val mojang = MojangApi(http)
     val loaderMeta = LoaderMeta(http)
-    private val downloader = Downloader(http) { settings.maxConcurrentDownloads }
-    private val java = JavaManager(storage, http, mojang, downloader)
-    private val installer = GameInstaller(storage, mojang, loaderMeta, downloader, java)
+    internal val downloader = Downloader(http) { settings.maxConcurrentDownloads }
+    internal val java = JavaManager(storage, http, mojang, downloader)
+    internal val installer = GameInstaller(storage, mojang, loaderMeta, downloader, java)
     private val launcher = GameLauncher(storage)
     private var cfApi = CurseForgeApi(http, settings.curseForgeApiKey)
     val curseForge get() = cfApi
@@ -79,6 +92,10 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
     val mods = ModManager(storage, downloader, modrinth) { cfApi }
     val modpacks = ModpackManager(storage, downloader) { cfApi }
     val importer = Importer(storage)
+    val tools = io.github.m3e.launcher.core.InstanceTools(storage)
+    val javaInstalls by lazy { java.detectInstalled() }
+    /** Set by the window: "MINIMIZE" / "CLOSE" / "RESTORE". */
+    var windowAction: (String) -> Unit = {}
     val updater = io.github.m3e.launcher.core.Updater(http, downloader, storage.cache)
     var appUpdate by mutableStateOf<io.github.m3e.launcher.core.AppUpdate?>(null); private set
 
@@ -88,25 +105,74 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
     /** Own Azure app when configured, otherwise the opt-in compatibility login. */
     val preferredAuthMethod: AuthMethod get() = if (settings.msaClientId.isNotBlank()) AuthMethod.AZURE else AuthMethod.COMPAT
 
-    private fun auth(method: AuthMethod) = MicrosoftAuth(http, settings.msaClientId, method)
+    internal fun auth(method: AuthMethod) = MicrosoftAuth(http, settings.msaClientId, method)
 
     fun setCompatLogin(accepted: Boolean) = updateSettings { it.copy(compatLoginAccepted = accepted) }
 
     val selectedAccount: Account? get() = accounts.firstOrNull { it.uuid == settings.selectedAccount } ?: accounts.firstOrNull()
 
+    /** Error shown in a dialog with copy / open-log buttons. */
+    var errorDialog by mutableStateOf<String?>(null)
+    /** Crash diagnosis of the last abnormal exit: (instance, findings). */
+    var crashDialog by mutableStateOf<Pair<Instance, List<io.github.m3e.launcher.core.Diagnosis>>?>(null)
+    /** True when [crashDialog] comes from the pre-launch check rather than a crash. */
+    var precheckTitle by mutableStateOf(false)
+    private val skipPrecheck = HashMap<String, Boolean>()
+
     init {
+        io.github.m3e.launcher.core.Log.init(File(storage.root, "logs"))
+        io.github.m3e.launcher.core.Log.i("M3E Launcher ${io.github.m3e.launcher.core.Updater.currentVersion} on ${System.getProperty("os.name")} / Java ${System.getProperty("java.version")}")
         applyLanguage()
+        showOnboarding = !settings.onboardingDone && accounts.isEmpty() && instances.isEmpty()
         if (settings.autoCheckUpdates) checkForAppUpdate(manual = false)
-        scope.launch { runCatching { manifest = mojang.manifest() }.onFailure { notify(tr("バージョン一覧を取得できません: {0}", it.message)) } }
+        scope.launch {
+            val cacheFile = File(storage.cache, "version_manifest_v2.json")
+            val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+            runCatching { manifest = mojang.manifest() }
+                .onSuccess { runCatching { cacheFile.parentFile.mkdirs(); cacheFile.writeText(json.encodeToString(VersionManifest.serializer(), manifest!!)) } }
+                .onFailure { e ->
+                    // Offline: use the copy from the last successful start so installed versions still launch.
+                    manifest = runCatching { json.decodeFromString(VersionManifest.serializer(), cacheFile.readText()) }.getOrNull()
+                    offline = true
+                    notify(if (manifest != null) tr("オフラインです。保存済みのバージョン一覧を使います") else tr("バージョン一覧を取得できません: {0}", e.message))
+                }
+        }
     }
+
+
+    /** Ctrl+K command palette. */
+    var paletteOpen by mutableStateOf(false)
+
+    /** Global shortcuts: Ctrl+K palette, Ctrl+1…6 pages, Ctrl+Enter play last instance, Esc back. */
+    fun onKey(e: androidx.compose.ui.input.key.KeyEvent): Boolean {
+        if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return false
+        val ctrl = e.isCtrlPressed || e.isMetaPressed
+        val k = e.key
+        return when {
+            ctrl && k == Key.K -> { paletteOpen = !paletteOpen; true }
+            ctrl && k in navKeys -> { destination = Destination.entries[navKeys.indexOf(k)]; openInstanceId = null; true }
+            ctrl && k == Key.Enter -> { instances.maxByOrNull { it.lastPlayed }?.let(::play); true }
+            k == Key.Escape && paletteOpen -> { paletteOpen = false; true }
+            k == Key.Escape && openInstanceId != null -> { openInstanceId = null; true }
+            else -> false
+        }
+    }
+    private val navKeys = listOf(Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six)
 
     fun notify(msg: String) { scope.launch { snackbar.showSnackbar(msg, withDismissAction = true) } }
 
-    private fun guarded(key: String?, block: suspend () -> Unit) = scope.launch {
+    private val jobs = HashMap<String, Job>()
+
+    /** Cancels a running download / install job shown in the queue. */
+    fun cancelJob(key: String) { jobs[key]?.cancel(); progress.remove(key); running[key]?.destroy() }
+
+    internal fun guarded(key: String?, block: suspend () -> Unit): Job = scope.launch {
         try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) {
-            e.printStackTrace(); notify(e.message ?: e.toString())
-        } finally { if (key != null) progress.remove(key) }
-    }
+            io.github.m3e.launcher.core.Log.e("[$key] ${e.message}", e)
+            val msg = e.message ?: e.toString()
+            if (msg.length > 120 || e !is io.github.m3e.launcher.api.ApiException) errorDialog = msg else notify(msg)
+        } finally { if (key != null) { progress.remove(key); jobs.remove(key) } }
+    }.also { j -> if (key != null) jobs[key] = j }
 
     // ------------------------------------------------------------ settings
 
@@ -126,7 +192,7 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
     // ------------------------------------------------------------ app updates
 
     fun checkForAppUpdate(manual: Boolean) = scope.launch {
-        val u = runCatching { updater.check() }.getOrNull()
+        val u = runCatching { updater.check(beta = settings.betaUpdates) }.getOrNull()
         appUpdate = u
         if (manual) notify(if (u != null) tr("新しいバージョン {0} があります", u.version) else tr("最新のバージョンです ({0})", io.github.m3e.launcher.core.Updater.currentVersion))
     }
@@ -160,7 +226,7 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
 
     fun cancelLogin() { loginJob?.cancel(); deviceCode = null }
 
-    private fun saveAccount(a: Account) {
+    internal fun saveAccount(a: Account) {
         val i = accounts.indexOfFirst { it.uuid == a.uuid }
         if (i >= 0) accounts[i] = a else accounts += a
         storage.saveAccounts(accounts.toList())
@@ -168,6 +234,17 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
 
     fun removeAccount(a: Account) { accounts.removeAll { it.uuid == a.uuid }; storage.saveAccounts(accounts.toList()) }
     fun selectAccount(a: Account) = updateSettings { it.copy(selectedAccount = a.uuid) }
+
+    fun kill(inst: Instance) { running[inst.id]?.destroy() }
+
+    // ------------------------------------------------------------ controllers
+
+    /** Multiplayer list, server ping and the local server. */
+    val servers = ServerController(this)
+    /** Skins and capes. */
+    val profiles = ProfileController(this)
+    /** Favourites, recently viewed projects and mod sets. */
+    val library = LibraryController(this)
 
     // ------------------------------------------------------------ instances
 
@@ -179,10 +256,24 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
         if (i >= 0) instances[i] = inst else instances.add(0, inst)
     }
 
-    fun createInstance(name: String, mc: String, loader: LoaderType, loaderVersion: String?) {
+    fun createInstance(name: String, mc: String, loader: LoaderType, loaderVersion: String?, withApi: Boolean = false) {
         val inst = Instance(storage.newInstanceId(name), name.ifBlank { mc }, mc, loader, loaderVersion, createdAt = System.currentTimeMillis())
         saveInstance(inst)
         notify(tr("「{0}」を作成しました", inst.name))
+        if (withApi) apiProjectFor(loader)?.let { (id, title) ->
+            guarded("api:${inst.id}") {
+                progress["api:${inst.id}"] = Progress(tr("{0} をインストール中", title))
+                val f = io.github.m3e.launcher.api.VersionPicker.recommended(modrinth.versions(id, mc, loader), mc) ?: return@guarded
+                mods.install(inst, f, ContentKind.MOD, title)
+            }
+        }
+    }
+
+    /** Fabric API / QFAPI: almost every Fabric or Quilt mod needs it. */
+    fun apiProjectFor(loader: LoaderType): Pair<String, String>? = when (loader) {
+        LoaderType.FABRIC -> "P7dR8mSH" to "Fabric API"
+        LoaderType.QUILT -> "qvIfYCYJ" to "QFAPI / QSL"
+        else -> null
     }
 
     fun deleteInstance(inst: Instance) {
@@ -199,14 +290,33 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
             val fresh = auth(method).ensureFresh(account)
             if (fresh !== account) saveAccount(fresh)
             val (installed, version) = installer.install(inst) { progress[inst.id] = it }
+            if (inst.loader != LoaderType.VANILLA && skipPrecheck.remove(inst.id) == null) {
+                val missing = withContext(Dispatchers.IO) { io.github.m3e.launcher.core.ModMetadata.missing(File(storage.gameDir(inst), "mods")) }
+                if (missing.isNotEmpty()) {
+                    saveInstance(installed)
+                    crashDialog = installed to (missing.map { m ->
+                        io.github.m3e.launcher.core.Diagnosis(tr("前提 Mod「{0}」がありません", m.modId), tr("必要としている Mod: {0}", m.requiredBy.joinToString(", ")),
+                            io.github.m3e.launcher.core.CrashFix.InstallMod(m.modId))
+                    } + io.github.m3e.launcher.core.Diagnosis(tr("このまま起動する"), tr("検出が間違っている場合はこちら"), io.github.m3e.launcher.core.CrashFix.LaunchAnyway))
+                    precheckTitle = true
+                    return@guarded
+                }
+            }
             val updated = installed.copy(lastPlayed = System.currentTimeMillis())
-            saveInstance(updated)
+            saveInstance(instance(inst.id)?.let { saved -> updated.copy(quickPlay = saved.quickPlay) } ?: updated)
+            if (updated.autoBackup) {
+                progress[inst.id] = Progress(tr("ワールドをバックアップ中"))
+                withContext(Dispatchers.IO) { tools.backupAll(updated, settings.backupKeep) }
+            }
             progress[inst.id] = Progress(tr("起動中"))
-            val cmd = launcher.buildCommand(updated, version, fresh, settings)
+            val cmd = launcher.buildCommand(updated, version, fresh, settings) + tools.quickPlayArgs(updated)
             val proc = withContext(Dispatchers.IO) { launcher.start(updated, cmd) }
             running[inst.id] = proc
             logs[inst.id] = listOf("> " + launcher.redact(cmd, fresh).joinToString(" "))
             progress.remove(inst.id)
+            io.github.m3e.launcher.core.Log.i("launched ${inst.id} (${version.id})")
+            when (settings.afterLaunch) { "MINIMIZE" -> windowAction("MINIMIZE"); "CLOSE" -> windowAction("HIDE") }
+            val startedAt = System.currentTimeMillis()
             scope.launch(Dispatchers.IO) {
                 val buf = ArrayList<String>()
                 var lastFlush = 0L
@@ -220,9 +330,15 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
                 flushLog(inst.id, buf)
                 val code = proc.waitFor()
                 running.remove(inst.id)
+                instance(inst.id)?.let { saveInstance(it.copy(playTimeMs = it.playTimeMs + (System.currentTimeMillis() - startedAt))) }
+                if (settings.afterLaunch != "KEEP" && running.isEmpty()) windowAction("RESTORE")
+                io.github.m3e.launcher.core.Log.i("${inst.id} exited with $code")
                 if (code != 0) {
-                    val crash = File(storage.gameDir(updated), "crash-reports").listFiles()?.maxByOrNull { it.lastModified() }
-                    notify(tr("ゲームが異常終了しました (exit {0})", code) + (crash?.let { " — ${it.name}" } ?: ""))
+                    val crash = File(storage.gameDir(updated), "crash-reports").listFiles()
+                        ?.filter { it.lastModified() >= updated.lastPlayed!! }?.maxByOrNull { it.lastModified() }
+                    val found = io.github.m3e.launcher.core.CrashAnalyzer.analyze(logs[inst.id].orEmpty(), crash)
+                    if (found.isNotEmpty()) { precheckTitle = false; crashDialog = updated to found }
+                    else notify(tr("ゲームが異常終了しました (exit {0})", code) + (crash?.let { " — ${it.name}" } ?: ""))
                 }
             }
         }
@@ -245,7 +361,121 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
         }
     }
 
-    fun kill(inst: Instance) { running[inst.id]?.destroy() }
+    /** Re-checks every file by SHA-1 and re-downloads broken ones. */
+    fun repair(inst: Instance) {
+        if (progress.containsKey(inst.id)) return
+        guarded(inst.id) {
+            val (installed, _) = installer.install(inst, repair = true) { progress[inst.id] = it }
+            saveInstance(installed)
+            notify(tr("「{0}」のファイルを確認・修復しました", inst.name))
+        }
+    }
+
+    fun applyFix(inst: Instance, fix: io.github.m3e.launcher.core.CrashFix) {
+        crashDialog = null
+        when (fix) {
+            is io.github.m3e.launcher.core.CrashFix.InstallMod -> guarded("fix") {
+                val hit = modrinth.project(fix.modId) ?: throw io.github.m3e.launcher.api.ApiException(tr("「{0}」が Modrinth で見つかりません", fix.modId))
+                quickInstall(hit, ContentKind.MOD, inst)
+            }
+            io.github.m3e.launcher.core.CrashFix.MoreMemory -> {
+                val mb = ((inst.memoryMb ?: settings.defaultMemoryMb) + 2048).coerceAtMost(16384)
+                saveInstance(inst.copy(memoryMb = mb))
+                notify(tr("メモリを {0} MB にしました", mb))
+            }
+            io.github.m3e.launcher.core.CrashFix.UseRecommendedJava -> { saveInstance(inst.copy(javaPath = null)); notify(tr("Java を自動選択に戻しました")) }
+            io.github.m3e.launcher.core.CrashFix.OpenModsFolder -> Platform.openFolder(File(storage.gameDir(inst), "mods").apply { mkdirs() })
+            io.github.m3e.launcher.core.CrashFix.Repair -> repair(inst)
+            io.github.m3e.launcher.core.CrashFix.LaunchAnyway -> { skipPrecheck[inst.id] = true; play(inst) }
+        }
+    }
+
+    fun duplicateInstance(inst: Instance) = guarded(inst.id) {
+        progress[inst.id] = Progress(tr("コピー中"))
+        val copy = withContext(Dispatchers.IO) { tools.duplicate(inst, tr("{0} のコピー", inst.name)) }
+        instances.add(0, copy)
+        notify(tr("「{0}」を作成しました", copy.name))
+    }
+
+    fun backupWorld(inst: Instance, world: File) = guarded("backup") {
+        progress["backup"] = Progress(tr("ワールドをバックアップ中"))
+        val f = withContext(Dispatchers.IO) { tools.backupWorld(inst, world, settings.backupKeep) }
+        notify(tr("{0} を作成しました", f.name))
+    }
+
+    fun restoreWorld(inst: Instance, zip: File) = guarded("backup") {
+        progress["backup"] = Progress(tr("復元中"))
+        val w = withContext(Dispatchers.IO) { tools.restore(inst, zip) }
+        notify(tr("「{0}」を復元しました", w.name))
+    }
+
+    fun importWorld(inst: Instance, zip: File) = guarded("backup") {
+        progress["backup"] = Progress(tr("ワールドを読み込み中"))
+        val w = withContext(Dispatchers.IO) { tools.importWorldZip(inst, zip) }
+        notify(tr("「{0}」を読み込みました", w.name))
+    }
+
+    // ------------------------------------------------------------ mod tools
+
+    fun updateMods(inst: Instance, list: List<io.github.m3e.launcher.core.UpdateInfo>, onDone: () -> Unit = {}) = guarded("mods:${inst.id}") {
+        progress["mods:${inst.id}"] = Progress(tr("更新中"))
+        withContext(Dispatchers.IO) { mods.snapshot(inst, "before update") }
+        list.forEachIndexed { i, u -> progress["mods:${inst.id}"] = Progress(tr("更新中") + ": " + u.content.displayName, i + 1, list.size); mods.applyUpdate(inst, u) }
+        notify(tr("{0} 件の Mod を更新しました (元に戻すにはスナップショットから復元)", list.size))
+        onDone()
+    }
+
+    fun rollbackMods(inst: Instance, snap: File) = guarded("mods:${inst.id}") {
+        withContext(Dispatchers.IO) { mods.rollback(inst, snap) }
+        notify(tr("スナップショット「{0}」に戻しました", snap.nameWithoutExtension))
+    }
+
+    var upgradePlan by mutableStateOf<Triple<Instance, String, io.github.m3e.launcher.core.ModManager.UpgradePlan>?>(null)
+
+    fun planUpgrade(inst: Instance, mc: String) = guarded("mods:${inst.id}") {
+        progress["mods:${inst.id}"] = Progress(tr("{0} 向けの Mod を確認中", mc))
+        upgradePlan = Triple(inst, mc, mods.planUpgrade(inst, mc))
+    }
+
+    fun applyUpgrade() {
+        val (inst, mc, plan) = upgradePlan ?: return
+        upgradePlan = null
+        guarded("mods:${inst.id}") {
+            progress["mods:${inst.id}"] = Progress(tr("{0} へ移行中", mc))
+            val moved = inst.copy(mcVersion = mc, installedVersionId = null,
+                loaderVersion = if (inst.loader == LoaderType.VANILLA) null else runCatching { loaderMeta.loaderVersions(inst.loader, mc).firstOrNull() }.getOrNull())
+            mods.applyUpgrade(moved, plan)
+            saveInstance(moved)
+            notify(tr("Minecraft {0} に移行しました: 更新 {1} 件、無効化 {2} 件", mc, plan.updates.size, plan.unavailable.size))
+        }
+    }
+
+    /**
+     * Mods whose authors forbid third-party downloads open in the browser. Watch the Downloads folder for
+     * ten minutes and move matching files into the instance.
+     */
+    internal fun watchDownloads(inst: Instance, files: List<ProjectFile>, kind: ContentKind) {
+        val wanted = files.associateBy { it.fileName }.toMutableMap()
+        val dl = File(System.getProperty("user.home"), "Downloads")
+        if (!dl.isDirectory || wanted.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            val until = System.currentTimeMillis() + 10 * 60_000
+            while (wanted.isNotEmpty() && System.currentTimeMillis() < until) {
+                kotlinx.coroutines.delay(2000)
+                for (name in wanted.keys.toList()) {
+                    val f = File(dl, name)
+                    if (!f.isFile || File(dl, "$name.crdownload").exists() || File(dl, "$name.part").exists()) continue
+                    val pf = wanted.remove(name)!!
+                    val target = File(storage.gameDir(inst), "${kind.folder.ifEmpty { "mods" }}/$name").apply { parentFile.mkdirs() }
+                    if (!f.renameTo(target)) { f.copyTo(target, overwrite = true); f.delete() }
+                    val idx = mods.index(inst)
+                    idx["${kind.folder.ifEmpty { "mods" }}/$name"] = io.github.m3e.launcher.model.InstalledContent(name, pf.provider, pf.projectId, pf.versionId, pf.name, pf.name, pf.sha1, kind.folder.ifEmpty { "mods" })
+                    mods.saveIndexPublic(inst, idx)
+                    notify(tr("ダウンロードフォルダから「{0}」を取り込みました", name))
+                }
+            }
+        }
+    }
 
     // ------------------------------------------------------------ content
 
@@ -255,12 +485,25 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
             val r = mods.install(inst, file, kind, title)
             r.warnings.forEach(::notify)
             if (r.manual.isNotEmpty()) {
-                notify(tr("{0} 件は作者の設定で自動ダウンロードできません。ブラウザで開きます", r.manual.size))
+                notify(tr("{0} 件は作者の設定で自動ダウンロードできません。ブラウザでダウンロードすると自動で取り込みます", r.manual.size))
                 r.manual.forEach { m -> m.manualUrl?.let(Platform::openInBrowser) }
-                Platform.openFolder(File(storage.gameDir(inst), kind.folder.ifEmpty { "mods" }))
+                watchDownloads(inst, r.manual, kind)
             } else notify(tr("{0} をインストールしました", title) + if (r.installed.size > 1) tr(" (前提 Mod {0} 件)", r.installed.size - 1) else "")
             onDone(r)
         }
+
+    /** Installs the recommended version of a search result in one click. */
+    fun quickInstall(hit: io.github.m3e.launcher.api.ProjectHit, kind: ContentKind, target: Instance?) = guarded("quick:${hit.id}") {
+        library.rememberRecent(hit, kind)
+        progress["quick:${hit.id}"] = Progress(tr("{0} をインストール中", hit.title))
+        val isPack = kind == ContentKind.MODPACK
+        if (!isPack && target == null) throw io.github.m3e.launcher.api.ApiException(tr("先にインスタンスを作成してください"))
+        val files = mods.provider(hit.provider).versions(hit.id, if (isPack) null else target?.mcVersion, if (isPack) null else target?.loader, kind)
+        val pick = io.github.m3e.launcher.api.VersionPicker.recommended(files, if (isPack) null else target?.mcVersion)
+            ?: throw io.github.m3e.launcher.api.ApiException(tr("{0} に対応するバージョンがありません", target?.name ?: hit.title))
+        progress.remove("quick:${hit.id}")
+        if (isPack) installModpackFromProvider(pick, hit.title) else installContent(target!!, pick, kind, hit.title)
+    }
 
     fun importModpack(file: File) = guarded("modpack") {
         progress["modpack"] = Progress(tr("Modpack を読み込み中"))
@@ -279,9 +522,36 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
         val tmp = File(storage.cache, "modpacks/${file.fileName}")
         downloader.download(io.github.m3e.launcher.core.DownloadTask(url, tmp, file.sha1))
         val r = modpacks.import(tmp, title) { progress["modpack"] = it }
-        instances.add(0, r.instance)
-        r.manual.forEach { m -> m.manualUrl?.let(Platform::openInBrowser) }
+        val withOrigin = r.instance.copy(pack = io.github.m3e.launcher.model.PackOrigin(file.provider, file.projectId, file.versionId, file.name, r.files))
+        storage.saveInstance(withOrigin)
+        instances.add(0, withOrigin)
+        if (r.manual.isNotEmpty()) { r.manual.forEach { m -> m.manualUrl?.let(Platform::openInBrowser) }; watchDownloads(withOrigin, r.manual, ContentKind.MOD) }
         notify(tr("「{0}」をインストールしました", r.instance.name))
+    }
+
+    /** Newest recommended version of the pack the instance came from, or null when it is up to date. */
+    suspend fun checkPackUpdate(inst: Instance): ProjectFile? {
+        val origin = inst.pack ?: return null
+        val files = mods.provider(origin.provider).versions(origin.projectId, null, null, ContentKind.MODPACK)
+        val latest = io.github.m3e.launcher.api.VersionPicker.recommended(files, null) ?: return null
+        return latest.takeIf { it.versionId != origin.versionId }
+    }
+
+    /** Updates a modpack instance in place: pack files are replaced, the player's own mods, worlds and changed configs stay. */
+    fun updatePack(inst: Instance, file: ProjectFile) = guarded("modpack") {
+        val origin = inst.pack ?: return@guarded
+        val url = file.url ?: run { file.manualUrl?.let(Platform::openInBrowser); notify(tr("この Modpack はブラウザからダウンロードしてください")); return@guarded }
+        progress["modpack"] = Progress(tr("{0} をダウンロード中", file.name))
+        val tmp = File(storage.cache, "modpacks/${file.fileName}")
+        downloader.download(io.github.m3e.launcher.core.DownloadTask(url, tmp, file.sha1))
+        withContext(Dispatchers.IO) {
+            mods.snapshot(inst, "before pack update")
+            tools.backupAll(inst, settings.backupKeep)
+            modpacks.removePackFiles(inst, origin.files)
+        }
+        val r = modpacks.import(tmp, into = inst) { progress["modpack"] = it }
+        saveInstance(r.instance.copy(pack = origin.copy(versionId = file.versionId, versionName = file.name, files = r.files)))
+        notify(tr("Modpack を {0} に更新しました", file.name))
     }
 
     fun exportMrpack(inst: Instance, out: File) = guarded("export") {
@@ -291,6 +561,21 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
         for ((path, meta) in idx) if (meta.provider == "modrinth") modrinth.version(meta.versionId)?.url?.let { urls[path] = it }
         modpacks.exportMrpack(inst, idx, urls, out)
         notify(tr("{0} に書き出しました", out.name))
+    }
+
+    fun exportCurseForge(inst: Instance, out: File) = guarded("export") {
+        progress["export"] = Progress(tr("書き出し中"))
+        modpacks.exportCurseForge(inst, mods.index(inst), out)
+        notify(tr("{0} に書き出しました", out.name))
+    }
+
+    fun exportServerPack(inst: Instance, out: File) = guarded("export") {
+        progress["export"] = Progress(tr("書き出し中"))
+        val idx = mods.index(inst)
+        val ids = idx.values.filter { it.provider == "modrinth" }.map { it.projectId }
+        val clientOnly = runCatching { modrinth.serverSides(ids) }.getOrDefault(emptyMap()).filterValues { it == "unsupported" }.keys
+        modpacks.exportServerPack(inst, idx, clientOnly, out)
+        notify(tr("{0} に書き出しました (クライアント専用 Mod {1} 件を除外)", out.name, clientOnly.size))
     }
 
     // ------------------------------------------------------------ import

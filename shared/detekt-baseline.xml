@@ -1,0 +1,26 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:MicrosoftAuth.kt$MicrosoftAuth$method == AuthMethod.COMPAT &amp;&amp; (res.status.value in listOf(400, 401, 403) || "unauthorized_client" in body || "invalid_client" in body)</ID>
+    <ID>ComplexCondition:ModProviders.kt$CurseForgeApi.Companion$b != 9.toByte() &amp;&amp; b != 10.toByte() &amp;&amp; b != 13.toByte() &amp;&amp; b != 32.toByte()</ID>
+    <ID>LongMethod:MicrosoftAuth.kt$MicrosoftAuth$private suspend fun loginWithMsToken(msAccess: String, refresh: String): Account</ID>
+    <ID>MaxLineLength:En.kt$"M3E・Prism・Modrinth App などで読み込めます。Modrinth の Mod は URL だけを含むので小さく、それ以外は中に同梱します。" to "Opens in M3E, Prism, the Modrinth App and others. Modrinth mods are referenced by URL so the file stays small; other files are bundled."</ID>
+    <ID>MaxLineLength:En.kt$"このインスタンスと同じバージョン・ローダーのサーバーをこの PC で動かします。同じネットワークの友達は「この PC の IP アドレス:25565」で参加できます。" to "Runs a server with this instance's version and loader on this PC. Friends on the same network can join at \"this PC's IP address:25565\"."</ID>
+    <ID>MaxLineLength:En.kt$"ワールド・Mod・設定・リソースパックを取り込みます。ログイン情報は安全のため引き継がれません。取り込み後にこのランチャーで Microsoft アカウントにログインしてください。" to "Worlds, mods, settings and resource packs are imported. Sign-in data is not imported, for your security: sign in with Microsoft in this launcher afterwards."</ID>
+    <ID>MaxLineLength:En.kt$"互換ログインが Minecraft 側で拒否されました (403)。方式が塞がれた可能性があります。自分の Azure クライアント ID の利用を検討してください" to "Minecraft refused the compatibility login (403). The method may have been blocked. Consider using your own Azure client ID"</ID>
+    <ID>MaxLineLength:En.kt$"互換ログインの方式が Microsoft 側で使えなくなった可能性があります ({0})。通信環境に問題がなければ、自分の Azure クライアント ID を設定してください" to "Microsoft may have blocked the compatibility login ({0}). If your connection is fine, set your own Azure client ID"</ID>
+    <ID>MaxLineLength:En.kt$"互換ログインは、Minecraft for Nintendo Switch のクライアント ID を使ってログインします。いくつかの有名なランチャーも使っている方法ですが、Microsoft がサードパーティのランチャー向けに許可したものではありません。" to "Compatibility login signs in with the client ID of Minecraft for Nintendo Switch. Several well-known launchers do this, but Microsoft has not approved it for third-party launchers."</ID>
+    <ID>MaxLineLength:En.kt$"今使える機能: インスタンスの作成、Mod・Modpack の導入と更新、他のランチャーからの引き継ぎ、ゲームのインストール" to "Available now: creating instances, installing and updating mods and modpacks, importing from other launchers, installing the game"</ID>
+    <ID>MaxLineLength:En.kt$"保存後、Mod タブの「更新を確認」で新しいバージョン向けの Mod に切り替えられます。対応版がない Mod は無効化してください。" to "After saving, use \"Check for updates\" on the Mods tab to switch mods to the new version. Disable mods that have no compatible version."</ID>
+    <ID>MaxLineLength:En.kt$"共有するとき: 友達には .mrpack を渡すのがおすすめです。同梱した Mod (overrides) は再配布にあたるため、公開配布する場合は各 Mod のライセンスを確認してください。ワールドやスクリーンショットは含まれません。" to "Sharing: .mrpack is best for friends. Bundled mods (overrides) count as redistribution, so check each mod's licence before publishing. Worlds and screenshots are not included."</ID>
+    <ID>MaxLineLength:En.kt$"購入済みの Minecraft アカウントでログインします。Azure のクライアント ID がない場合は、設定で互換ログインを有効にできます。" to "Sign in with the account that owns Minecraft. Without an Azure client ID you can enable the compatibility login in Settings."</ID>
+    <ID>MaxLineLength:En.kt$"遊びたいバージョンと Mod ローダー (Fabric など) を選んで作成します。Modpack ファイルや他のランチャーからの引き継ぎもできます。" to "Pick a game version and a mod loader (such as Fabric). You can also import a modpack file or another launcher's instances."</ID>
+    <ID>NestedBlockDepth:ModProviders.kt$ModrinthApi$suspend fun serverSides(projectIds: List&lt;String&gt;): Map&lt;String, String&gt;</ID>
+    <ID>ReturnCount:ModProviders.kt$CurseForgeApi$suspend fun identify(fingerprints: List&lt;Long&gt;): Map&lt;Long, ProjectFile&gt;</ID>
+    <ID>ReturnCount:ModProviders.kt$ModrinthApi$suspend fun identify(sha1s: List&lt;String&gt;): Map&lt;String, ProjectFile&gt;</ID>
+    <ID>ReturnCount:ModProviders.kt$ModrinthApi$suspend fun latestFor(sha1s: List&lt;String&gt;, mc: String, loader: LoaderType): Map&lt;String, ProjectFile&gt;</ID>
+    <ID>ThrowsCount:MicrosoftAuth.kt$MicrosoftAuth$private suspend fun loginWithMsToken(msAccess: String, refresh: String): Account</ID>
+    <ID>ThrowsCount:MicrosoftAuth.kt$MicrosoftAuth$suspend fun completeDeviceCode(code: DeviceCode): Account</ID>
+  </CurrentIssues>
+</SmellBaseline>

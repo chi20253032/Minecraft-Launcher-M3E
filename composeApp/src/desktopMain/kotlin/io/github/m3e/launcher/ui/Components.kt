@@ -221,3 +221,15 @@ fun pickDirectory(title: String): java.io.File? {
     val chooser = javax.swing.JFileChooser().apply { dialogTitle = title; fileSelectionMode = javax.swing.JFileChooser.DIRECTORIES_ONLY }
     return if (chooser.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
 }
+
+/** Custom icon image of an instance, or its generated shape avatar. */
+@Composable
+fun InstanceIcon(inst: io.github.m3e.launcher.model.Instance, size: Dp = 56.dp, modifier: Modifier = Modifier, shared: Boolean = true) {
+    val img = androidx.compose.runtime.remember(inst.iconPath) {
+        inst.iconPath?.let { p -> runCatching { org.jetbrains.skia.Image.makeFromEncoded(java.io.File(p).readBytes()).toComposeImageBitmap() }.getOrNull() }
+    }
+    Box(if (shared) modifier.sharedInstance(inst.id) else modifier) {
+        if (img != null) androidx.compose.foundation.Image(img, inst.name, Modifier.size(size).clip(MaterialTheme.shapes.large), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        else ShapeAvatar(inst.name, size)
+    }
+}

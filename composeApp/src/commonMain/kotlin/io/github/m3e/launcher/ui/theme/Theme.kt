@@ -92,13 +92,27 @@ val ExpressiveShapes = Shapes(
 )
 
 @Composable
-fun LauncherTheme(seed: Color, dark: Boolean? = null, content: @Composable () -> Unit) {
+fun LauncherTheme(seed: Color, dark: Boolean? = null, highContrast: Boolean = false, fontScale: Float = 1f, content: @Composable () -> Unit) {
     val isDark = dark ?: isSystemInDarkTheme()
-    val scheme = remember(seed, isDark) { schemeFromSeed(seed, isDark) }
-    MaterialExpressiveTheme(
-        colorScheme = scheme,
-        motionScheme = MotionScheme.expressive(),
-        shapes = ExpressiveShapes,
-        content = content,
-    )
+    val scheme = remember(seed, isDark, highContrast) {
+        val base = schemeFromSeed(seed, isDark)
+        if (!highContrast) base else base.copy(
+            onSurfaceVariant = base.onSurface,
+            outline = base.onSurface,
+            outlineVariant = base.onSurface.copy(alpha = 0.6f),
+            surface = if (isDark) Color.Black else Color.White,
+            background = if (isDark) Color.Black else Color.White,
+        )
+    }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, density.fontScale * fontScale),
+    ) {
+        MaterialExpressiveTheme(
+            colorScheme = scheme,
+            motionScheme = MotionScheme.expressive(),
+            shapes = ExpressiveShapes,
+            content = content,
+        )
+    }
 }

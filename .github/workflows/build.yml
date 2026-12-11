@@ -20,9 +20,42 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Test
         run: ./gradlew :composeApp:desktopTest
+      - name: Static checks (detekt)
+        if: runner.os == 'Linux'
+        run: ./gradlew detekt
       - name: Package
-        run: ./gradlew :composeApp:packageDistributionForCurrentOS
+        run: ./gradlew :composeApp:packageDistributionForCurrentOS :composeApp:createDistributable
+      - name: Portable zip
+        shell: bash
+        run: |
+          cd composeApp/build/compose/binaries/main/app
+          echo "Data is stored in the data folder next to this file." > "$(ls)/portable.txt"
+          if [ "$RUNNER_OS" = "Windows" ]; then 7z a -tzip ../../../../../../m3e-launcher-portable-windows.zip . > /dev/null
+          else zip -qry ../../../../../../m3e-launcher-portable-$(echo "$RUNNER_OS" | tr A-Z a-z).zip .; fi
+      # Installers only (the unpacked app folder used to make each artifact ~220 MB)
       - uses: actions/upload-artifact@v4
         with:
-          name: m3e-launcher-${{ matrix.os }}
-          path: composeApp/build/compose/binaries/main/*/*
+          name: installer-${{ matrix.os }}
+          path: |
+            composeApp/build/compose/binaries/main/msi/*.msi
+            composeApp/build/compose/binaries/main/dmg/*.dmg
+            composeApp/build/compose/binaries/main/deb/*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-${{ matrix.os }}
+          path: m3e-launcher-portable-*.zip
+
+  # Installs real versions from Mojang, Fabric, Quilt, Forge, NeoForge and Modrinth.
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Integration tests
+        env:
+          M3E_INTEGRATION: "1"
+        run: ./gradlew :composeApp:desktopTest --tests '*IntegrationTest*'

@@ -27,7 +27,8 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
-data class ModpackImport(val instance: Instance, val manual: List<ProjectFile>)
+/** @param files paths (relative to the game dir) that came from the pack, to replace them on update. */
+data class ModpackImport(val instance: Instance, val manual: List<ProjectFile>, val files: List<String> = emptyList())
 
 /** Imports/exports Modrinth (.mrpack) and CurseForge (manifest.json zip) modpacks. */
 class ModpackManager(
@@ -35,17 +36,18 @@ class ModpackManager(
     private val downloader: Downloader,
     private val curseForge: () -> CurseForgeApi,
 ) {
-    suspend fun import(zip: File, nameOverride: String? = null, onProgress: (Progress) -> Unit): ModpackImport = withContext(Dispatchers.IO) {
+    /** @param into update this instance in place (pack update) instead of creating a new one. */
+    suspend fun import(zip: File, nameOverride: String? = null, into: Instance? = null, onProgress: (Progress) -> Unit): ModpackImport = withContext(Dispatchers.IO) {
         ZipFile(zip).use { z ->
             when {
-                z.getEntry("modrinth.index.json") != null -> importMrpack(z, nameOverride, onProgress)
-                z.getEntry("manifest.json") != null -> importCurseForge(z, nameOverride, onProgress)
+                z.getEntry("modrinth.index.json") != null -> importMrpack(z, nameOverride, into, onProgress)
+                z.getEntry("manifest.json") != null -> importCurseForge(z, nameOverride, into, onProgress)
                 else -> throw ApiException(tr("対応していない Modpack 形式です"))
             }
         }
     }
 
-    private suspend fun importMrpack(z: ZipFile, nameOverride: String?, onProgress: (Progress) -> Unit): ModpackImport {
+    private suspend fun importMrpack(z: ZipFile, nameOverride: String?, into: Instance?, onProgress: (Progress) -> Unit): ModpackImport {
         val index = AppJson.parseToJsonElement(z.getInputStream(z.getEntry("modrinth.index.json")).reader().readText()) as JsonObject
         val deps = index.obj("dependencies")!!
         val mc = deps.str("minecraft")!!
@@ -57,7 +59,8 @@ class ModpackManager(
             else -> LoaderType.VANILLA to null
         }
         val name = nameOverride ?: index.str("name") ?: "Modpack"
-        val inst = newInstance(name, mc, loader, lv, "Modrinth Modpack")
+        val inst = into?.copy(mcVersion = mc, loader = loader, loaderVersion = lv, installedVersionId = null)?.also(storage::saveInstance)
+            ?: newInstance(name, mc, loader, lv, "Modrinth Modpack")
         val gameDir = storage.gameDir(inst)
         val tasks = index.arr("files").orEmpty().mapNotNull { e ->
             e as JsonObject
@@ -67,24 +70,26 @@ class ModpackManager(
             require(target.path.startsWith(gameDir.canonicalPath)) { tr("不正なパス: {0}", path) }
             DownloadTask(e.arr("downloads")!!.first().jsonPrimitive.content, target, e.obj("hashes")?.str("sha1"))
         }
-        downloader.downloadAll(tr("Modpack のファイル"), tasks, onProgress)
-        extractOverrides(z, listOf("overrides/", "client-overrides/"), gameDir)
-        return ModpackImport(inst, emptyList())
+        downloader.downloadAll(tr("Modpack のファイル"), tasks, onProgress = onProgress)
+        val overrides = extractOverrides(z, listOf("overrides/", "client-overrides/"), gameDir, keepUserFiles = into != null)
+        return ModpackImport(inst, emptyList(), tasks.map { it.target.relativeTo(gameDir.canonicalFile).invariantSeparatorsPath } + overrides)
     }
 
-    private suspend fun importCurseForge(z: ZipFile, nameOverride: String?, onProgress: (Progress) -> Unit): ModpackImport {
+    private suspend fun importCurseForge(z: ZipFile, nameOverride: String?, into: Instance?, onProgress: (Progress) -> Unit): ModpackImport {
         val manifest = AppJson.parseToJsonElement(z.getInputStream(z.getEntry("manifest.json")).reader().readText()) as JsonObject
         val mcObj = manifest.obj("minecraft")!!
         val mc = mcObj.str("version")!!
         val primary = (mcObj.arr("modLoaders").orEmpty().firstOrNull { ((it as JsonObject)["primary"] as? JsonPrimitive)?.content == "true" }
             ?: mcObj.arr("modLoaders").orEmpty().firstOrNull()) as JsonObject?
         val (loader, lv) = parseCfLoader(primary?.str("id"), mc)
-        val inst = newInstance(nameOverride ?: manifest.str("name") ?: "Modpack", mc, loader, lv, "CurseForge Modpack")
+        val inst = into?.copy(mcVersion = mc, loader = loader, loaderVersion = lv, installedVersionId = null)?.also(storage::saveInstance)
+            ?: newInstance(nameOverride ?: manifest.str("name") ?: "Modpack", mc, loader, lv, "CurseForge Modpack")
         val gameDir = storage.gameDir(inst)
 
         val cf = curseForge()
         val ids = manifest.arr("files").orEmpty().map { (it as JsonObject)["fileID"]!!.jsonPrimitive.long }
         val manual = mutableListOf<ProjectFile>()
+        val packFiles = mutableListOf<String>()
         if (ids.isNotEmpty()) {
             if (!cf.available) throw ApiException(tr("CurseForge の Modpack には API キーが必要です"))
             val files = cf.files(ids)
@@ -97,15 +102,18 @@ class ModpackManager(
                 if (f.url == null) { manual += f; null }
                 else {
                     idx["$folder/${f.fileName}"] = InstalledContent(f.fileName, "curseforge", f.projectId, f.versionId, f.fileName, f.name, f.sha1, folder)
-                    DownloadTask(f.url, File(gameDir, "$folder/${f.fileName}"), f.sha1)
+                    DownloadTask(f.url!!, File(gameDir, "$folder/${f.fileName}"), f.sha1)
                 }
             }
-            downloader.downloadAll(tr("Modpack のファイル"), tasks, onProgress)
-            File(storage.instanceDir(inst.id), "content.json")
-                .writeText(AppJson.encodeToString(MapSerializer(String.serializer(), InstalledContent.serializer()), idx))
+            downloader.downloadAll(tr("Modpack のファイル"), tasks, onProgress = onProgress)
+            val indexFile = File(storage.instanceDir(inst.id), "content.json")
+            val ser = MapSerializer(String.serializer(), InstalledContent.serializer())
+            val old = if (into != null) runCatching { AppJson.decodeFromString(ser, indexFile.readText()) }.getOrDefault(emptyMap()) else emptyMap()
+            indexFile.writeText(AppJson.encodeToString(ser, old + idx))
+            packFiles += idx.keys + manual.map { "mods/${it.fileName}" }
         }
-        extractOverrides(z, listOf((manifest.str("overrides") ?: "overrides") + "/"), gameDir)
-        return ModpackImport(inst, manual)
+        packFiles += extractOverrides(z, listOf((manifest.str("overrides") ?: "overrides") + "/"), gameDir, keepUserFiles = into != null)
+        return ModpackImport(inst, manual, packFiles)
     }
 
     /** Exports an instance as a Modrinth .mrpack (files known to Modrinth are referenced, others go into overrides). */
@@ -151,14 +159,93 @@ class ModpackManager(
         }
     }
 
-    private fun extractOverrides(z: ZipFile, prefixes: List<String>, gameDir: File) {
+    /**
+     * Extracts overrides; returns the written paths. On a pack update ([keepUserFiles]) existing files outside
+     * mods/ (configs the player changed, options.txt) are kept.
+     */
+    private fun extractOverrides(z: ZipFile, prefixes: List<String>, gameDir: File, keepUserFiles: Boolean = false): List<String> {
+        val written = mutableListOf<String>()
         for (e in z.entries()) {
             val prefix = prefixes.firstOrNull { e.name.startsWith(it) } ?: continue
             if (e.isDirectory) continue
-            val target = File(gameDir, e.name.removePrefix(prefix)).canonicalFile
+            val rel = e.name.removePrefix(prefix)
+            val target = File(gameDir, rel).canonicalFile
             if (!target.path.startsWith(gameDir.canonicalPath)) continue // zip-slip guard
+            written += rel
+            if (keepUserFiles && target.exists() && !rel.startsWith("mods/")) continue
             target.parentFile.mkdirs()
             z.getInputStream(e).use { input -> target.outputStream().use { input.copyTo(it) } }
+        }
+        return written
+    }
+
+    /** Deletes the files the previous pack version installed (user-added mods stay). */
+    fun removePackFiles(inst: Instance, files: List<String>) {
+        val gameDir = storage.gameDir(inst)
+        for (rel in files) {
+            if (!(rel.startsWith("mods/") || rel.startsWith("resourcepacks/") || rel.startsWith("shaderpacks/"))) continue
+            val f = File(gameDir, rel).canonicalFile
+            if (f.path.startsWith(gameDir.canonicalPath)) { f.delete(); File(f.path + ".disabled").delete() }
+        }
+    }
+
+    /** CurseForge-format export: CurseForge mods are referenced in manifest.json, everything else goes into overrides. */
+    suspend fun exportCurseForge(inst: Instance, index: Map<String, InstalledContent>, out: File) = withContext(Dispatchers.IO) {
+        val gameDir = storage.gameDir(inst)
+        val cfEntries = index.filter { (path, m) -> m.provider == "curseforge" && File(gameDir, path).isFile }
+        val loaderId = when (inst.loader) {
+            LoaderType.FABRIC -> "fabric-${inst.loaderVersion}"; LoaderType.QUILT -> "quilt-${inst.loaderVersion}"
+            LoaderType.FORGE -> "forge-${inst.loaderVersion}"; LoaderType.NEOFORGE -> "neoforge-${inst.loaderVersion}"; LoaderType.VANILLA -> null
+        }
+        val manifest = buildJsonObject {
+            putJsonObject("minecraft") {
+                put("version", inst.mcVersion)
+                put("modLoaders", buildJsonArray { if (loaderId != null) add(buildJsonObject { put("id", loaderId); put("primary", true) }) })
+            }
+            put("manifestType", "minecraftModpack"); put("manifestVersion", 1)
+            put("name", inst.name); put("version", "1.0.0"); put("author", ""); put("overrides", "overrides")
+            put("files", buildJsonArray {
+                cfEntries.values.forEach { m -> add(buildJsonObject { put("projectID", m.projectId.toLong()); put("fileID", m.versionId.toLong()); put("required", true) }) }
+            })
+        }
+        ZipOutputStream(out.outputStream()).use { zos ->
+            zos.putNextEntry(ZipEntry("manifest.json")); zos.write(AppJson.encodeToString(JsonObject.serializer(), manifest).toByteArray()); zos.closeEntry()
+            writeOverrides(zos, gameDir, cfEntries.keys, "overrides/")
+        }
+    }
+
+    /**
+     * Server pack: server-side mods (client-only mods from Modrinth's server_side=unsupported are left out),
+     * configs and a short README on how to start it.
+     */
+    suspend fun exportServerPack(inst: Instance, index: Map<String, InstalledContent>, clientOnly: Set<String>, out: File) = withContext(Dispatchers.IO) {
+        val gameDir = storage.gameDir(inst)
+        ZipOutputStream(out.outputStream()).use { zos ->
+            File(gameDir, "mods").listFiles { f -> f.name.endsWith(".jar") }.orEmpty().forEach { f ->
+                val meta = index["mods/${f.name}"]
+                if (meta != null && meta.projectId in clientOnly) return@forEach
+                zos.putNextEntry(ZipEntry("mods/${f.name}")); f.inputStream().use { it.copyTo(zos) }; zos.closeEntry()
+            }
+            for (sub in listOf("config", "defaultconfigs", "kubejs")) {
+                File(gameDir, sub).walkTopDown().filter { it.isFile }.forEach { f ->
+                    zos.putNextEntry(ZipEntry(f.relativeTo(gameDir).invariantSeparatorsPath)); f.inputStream().use { it.copyTo(zos) }; zos.closeEntry()
+                }
+            }
+            zos.putNextEntry(ZipEntry("README.txt"))
+            zos.write(("${inst.name} server pack\nMinecraft ${inst.mcVersion}, ${inst.loader.displayName} ${inst.loaderVersion.orEmpty()}\n\n" +
+                "Install the ${inst.loader.displayName} server for this version, copy these folders next to it and start it.\n" +
+                "M3E Launcher can also run it for you: instance > Server.\n").toByteArray())
+            zos.closeEntry()
+        }
+    }
+
+    private fun writeOverrides(zos: ZipOutputStream, gameDir: File, referenced: Set<String>, prefix: String) {
+        for (sub in listOf("mods", "config", "resourcepacks", "shaderpacks", "options.txt", "kubejs", "defaultconfigs")) {
+            File(gameDir, sub).walkTopDown().filter { it.isFile }.forEach { f ->
+                val rel = f.relativeTo(gameDir).invariantSeparatorsPath
+                if (rel in referenced) return@forEach
+                zos.putNextEntry(ZipEntry(prefix + rel)); f.inputStream().use { it.copyTo(zos) }; zos.closeEntry()
+            }
         }
     }
 
