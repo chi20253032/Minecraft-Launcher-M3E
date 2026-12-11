@@ -1,0 +1,196 @@
+package io.github.m3e.launcher.api
+
+import io.github.m3e.launcher.model.Account
+import io.ktor.client.HttpClient
+import io.ktor.client.call.body
+import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.forms.submitForm
+import io.ktor.client.request.get
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
+import io.ktor.http.isSuccess
+import io.ktor.http.parameters
+import kotlinx.coroutines.delay
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+
+@Serializable
+data class DeviceCode(
+    @SerialName("device_code") val deviceCode: String,
+    @SerialName("user_code") val userCode: String,
+    @SerialName("verification_uri") val verificationUri: String,
+    @SerialName("expires_in") val expiresIn: Int,
+    val interval: Int = 5,
+    val message: String = "",
+)
+
+@Serializable
+private data class MsToken(
+    @SerialName("access_token") val accessToken: String? = null,
+    @SerialName("refresh_token") val refreshToken: String? = null,
+    val error: String? = null,
+    @SerialName("error_description") val errorDescription: String? = null,
+)
+
+@Serializable
+private data class McLogin(
+    @SerialName("access_token") val accessToken: String,
+    @SerialName("expires_in") val expiresIn: Long,
+)
+
+@Serializable
+data class McProfile(val id: String, val name: String, val skins: List<Skin> = emptyList()) {
+    @Serializable
+    data class Skin(val url: String, val state: String = "", val variant: String = "")
+}
+
+/**
+ * Official Microsoft account sign-in:
+ * MSA (OAuth device code) -> Xbox Live -> XSTS -> Minecraft Services, then checks game ownership.
+ *
+ * [clientId] must be an Azure (Entra ID) application that Mojang has approved for the Minecraft API.
+ */
+class MicrosoftAuth(private val http: HttpClient, private val clientId: String) {
+    private val authority = "https://login.microsoftonline.com/consumers/oauth2/v2.0"
+    private val scope = "XboxLive.signin offline_access"
+
+    suspend fun requestDeviceCode(): DeviceCode {
+        requireClientId()
+        val res = http.submitForm("$authority/devicecode", parameters {
+            append("client_id", clientId)
+            append("scope", scope)
+        })
+        if (!res.status.isSuccess()) throw ApiException("デバイスコードの取得に失敗しました: ${res.status}", res.status.value)
+        return res.body()
+    }
+
+    /** Polls the token endpoint until the user finishes signing in, then completes the full chain. */
+    suspend fun completeDeviceCode(code: DeviceCode): Account {
+        var interval = code.interval.coerceAtLeast(1) * 1000L
+        val deadline = currentMillis() + code.expiresIn * 1000L
+        while (currentMillis() < deadline) {
+            delay(interval)
+            val token: MsToken = http.submitForm("$authority/token", parameters {
+                append("grant_type", "urn:ietf:params:oauth:grant-type:device_code")
+                append("client_id", clientId)
+                append("device_code", code.deviceCode)
+            }).body()
+            when (token.error) {
+                null -> return loginWithMsToken(token.accessToken!!, token.refreshToken!!)
+                "authorization_pending" -> Unit
+                "slow_down" -> interval += 5000
+                "authorization_declined" -> throw ApiException("サインインがキャンセルされました")
+                "expired_token" -> throw ApiException("コードの有効期限が切れました。やり直してください")
+                else -> throw ApiException(token.errorDescription ?: token.error)
+            }
+        }
+        throw ApiException("コードの有効期限が切れました。やり直してください")
+    }
+
+    /** Refreshes the Minecraft access token if it is about to expire. */
+    suspend fun ensureFresh(account: Account): Account {
+        if (account.accessToken.isNotEmpty() && account.accessTokenExpiresAt - currentMillis() > 5 * 60_000) return account
+        requireClientId()
+        val token: MsToken = http.submitForm("$authority/token", parameters {
+            append("grant_type", "refresh_token")
+            append("client_id", clientId)
+            append("refresh_token", account.refreshToken)
+            append("scope", scope)
+        }).body()
+        if (token.error != null) throw ApiException("再ログインが必要です (${token.error})")
+        return loginWithMsToken(token.accessToken!!, token.refreshToken ?: account.refreshToken)
+    }
+
+    private suspend fun loginWithMsToken(msAccess: String, refresh: String): Account {
+        // 1. Xbox Live
+        val xbl = http.post("https://user.auth.xboxlive.com/user/authenticate") {
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject {
+                putJsonObject("Properties") {
+                    put("AuthMethod", "RPS")
+                    put("SiteName", "user.auth.xboxlive.com")
+                    put("RpsTicket", "d=$msAccess")
+                }
+                put("RelyingParty", "http://auth.xboxlive.com")
+                put("TokenType", "JWT")
+            })
+        }
+        if (!xbl.status.isSuccess()) throw ApiException("Xbox Live 認証に失敗しました: ${xbl.status}")
+        val xblJson = xbl.body<JsonObject>()
+        val xblToken = xblJson["Token"]!!.jsonPrimitive.content
+        val uhs = xblJson["DisplayClaims"]!!.jsonObject["xui"]!!.jsonArray[0].jsonObject["uhs"]!!.jsonPrimitive.content
+
+        // 2. XSTS
+        val xsts = http.post("https://xsts.auth.xboxlive.com/xsts/authorize") {
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject {
+                putJsonObject("Properties") {
+                    put("SandboxId", "RETAIL")
+                    put("UserTokens", buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive(xblToken)) })
+                }
+                put("RelyingParty", "rp://api.minecraftservices.com/")
+                put("TokenType", "JWT")
+            })
+        }
+        val xstsJson = xsts.body<JsonObject>()
+        if (!xsts.status.isSuccess()) {
+            val xerr = xstsJson["XErr"]?.jsonPrimitive?.longOrNull
+            throw ApiException(xstsErrorMessage(xerr))
+        }
+        val xstsToken = xstsJson["Token"]!!.jsonPrimitive.content
+
+        // 3. Minecraft Services
+        val mc = http.post("https://api.minecraftservices.com/authentication/login_with_xbox") {
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject { put("identityToken", "XBL3.0 x=$uhs;$xstsToken") })
+        }
+        if (mc.status.value == 403) throw ApiException("この Azure アプリは Minecraft API の利用が承認されていません (403)。Mojang の申請フォームから承認を受けてください")
+        if (!mc.status.isSuccess()) throw ApiException("Minecraft へのログインに失敗しました: ${mc.status}")
+        val login = mc.body<McLogin>()
+
+        // 4. Ownership check (entitlements). Game Pass owners also receive entitlements.
+        val ent = http.get("https://api.minecraftservices.com/entitlements/mcstore") { bearerAuth(login.accessToken) }.body<JsonObject>()
+        val items = ent["items"]?.jsonArray.orEmpty()
+        if (items.isEmpty()) throw ApiException("このアカウントは Minecraft: Java Edition を所有していません。購入後に再度お試しください")
+
+        // 5. Profile
+        val profRes = http.get("https://api.minecraftservices.com/minecraft/profile") { bearerAuth(login.accessToken) }
+        if (profRes.status.value == 404) throw ApiException("Minecraft のプロフィールがありません。公式サイトでプレイヤー名を作成してください")
+        val profile = profRes.body<McProfile>()
+        return Account(
+            uuid = profile.id,
+            name = profile.name,
+            refreshToken = refresh,
+            accessToken = login.accessToken,
+            accessTokenExpiresAt = currentMillis() + login.expiresIn * 1000,
+            skinUrl = profile.skins.firstOrNull { it.state == "ACTIVE" }?.url ?: profile.skins.firstOrNull()?.url,
+        )
+    }
+
+    private fun requireClientId() {
+        if (clientId.isBlank()) throw ApiException("Azure アプリのクライアント ID が未設定です。設定画面で入力してください")
+    }
+
+    companion object {
+        fun xstsErrorMessage(code: Long?): String = when (code) {
+            2148916233 -> "このMicrosoftアカウントには Xbox アカウントがありません。xbox.com でプロフィールを作成してください"
+            2148916235 -> "お住まいの地域では Xbox Live を利用できません"
+            2148916236, 2148916237 -> "成人確認が必要です (韓国の規制)"
+            2148916238 -> "未成年のアカウントです。保護者がファミリーグループに追加する必要があります"
+            else -> "XSTS 認証に失敗しました (XErr=$code)"
+        }
+    }
+}
+
+expect fun currentMillis(): Long
