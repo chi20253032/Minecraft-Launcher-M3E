@@ -72,7 +72,7 @@ import io.github.m3e.launcher.model.Instance
 import kotlinx.coroutines.launch
 import java.io.File
 
-private val tabs = listOf("Mod", "リソースパック", "シェーダー", "ワールド", "スクリーンショット", "ログ", "設定")
+private val tabs = listOf("Mod", "リソースパック", "シェーダー", "ワールド", "サーバー", "スクリーンショット", "ログ", "設定")
 
 @Composable
 fun InstanceDetailScreen(state: AppState, id: String) {
@@ -118,9 +118,10 @@ fun InstanceDetailScreen(state: AppState, id: String) {
                 1 -> ContentTab(state, inst, ContentKind.RESOURCEPACK)
                 2 -> ContentTab(state, inst, ContentKind.SHADER)
                 3 -> WorldsTab(state, inst)
-                4 -> ScreenshotsTab(state, inst)
-                5 -> LogTab(state, inst)
-                6 -> InstanceSettingsTab(state, inst)
+                4 -> ServersTab(state, inst)
+                5 -> ScreenshotsTab(state, inst)
+                6 -> LogTab(state, inst)
+                7 -> InstanceSettingsTab(state, inst)
             }
         }
     }

@@ -41,6 +41,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.TimeUnit
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
@@ -231,6 +232,63 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
         storage.saveAccounts(accounts.toList())
     }
 
+    // ------------------------------------------------------------ servers
+
+    private val localServer = io.github.m3e.launcher.core.LocalServer(storage, http, installer, java, downloader, loaderMeta)
+    val serverProcs = mutableStateMapOf<String, Process>()
+    val serverLogs = mutableStateMapOf<String, List<String>>()
+    fun serverDir(inst: Instance) = localServer.dir(inst)
+    fun serverEulaAccepted(inst: Instance) = localServer.eulaAccepted(inst)
+
+    fun startServer(inst: Instance, eulaTicked: Boolean, memoryMb: Int, syncMods: Boolean) {
+        if (serverProcs.containsKey(inst.id)) return
+        val key = "server:${inst.id}"
+        guarded(key) {
+            if (!localServer.eulaAccepted(inst)) {
+                if (!eulaTicked) throw io.github.m3e.launcher.api.ApiException(tr("Minecraft EULA に同意する必要があります"))
+                localServer.acceptEula(inst)
+            }
+            val cmd = localServer.prepare(inst, memoryMb) { progress[key] = it }
+            if (syncMods && inst.loader != LoaderType.VANILLA) {
+                progress[key] = Progress(tr("Mod をサーバーへコピー中"))
+                val idx = mods.index(inst)
+                val clientOnly = runCatching { modrinth.serverSides(idx.values.filter { it.provider == "modrinth" }.map { it.projectId }) }
+                    .getOrDefault(emptyMap()).filterValues { it == "unsupported" }.keys
+                withContext(Dispatchers.IO) { localServer.syncMods(inst, clientOnly, idx) }
+            }
+            val proc = withContext(Dispatchers.IO) { localServer.start(inst, cmd) }
+            serverProcs[inst.id] = proc
+            serverLogs[inst.id] = listOf("> " + cmd.joinToString(" "))
+            progress.remove(key)
+            scope.launch(Dispatchers.IO) {
+                val buf = ArrayList<String>(); var last = 0L
+                proc.inputStream.bufferedReader().useLines { lines ->
+                    for (l in lines) { buf += l; val now = System.currentTimeMillis(); if (now - last > 250) { serverLogs[inst.id] = (serverLogs[inst.id].orEmpty() + buf).takeLast(3000); buf.clear(); last = now } }
+                }
+                serverLogs[inst.id] = (serverLogs[inst.id].orEmpty() + buf + tr("— サーバーが停止しました (exit {0})", proc.waitFor())).takeLast(3000)
+                serverProcs.remove(inst.id)
+            }
+        }
+    }
+
+    fun serverCommand(inst: Instance, command: String) {
+        val p = serverProcs[inst.id] ?: return
+        scope.launch(Dispatchers.IO) { runCatching { p.outputStream.write((command.trim() + "\n").toByteArray()); p.outputStream.flush() } }
+        serverLogs[inst.id] = serverLogs[inst.id].orEmpty() + "> $command"
+    }
+
+    fun stopServer(inst: Instance) {
+        serverCommand(inst, "stop")
+        val p = serverProcs[inst.id] ?: return
+        scope.launch(Dispatchers.IO) { if (!p.waitFor(30, TimeUnit.SECONDS)) p.destroyForcibly() }
+    }
+
+    fun serverList(inst: Instance) = io.github.m3e.launcher.core.ServersDat.read(storage.gameDir(inst))
+    fun saveServerList(inst: Instance, list: List<io.github.m3e.launcher.core.ServerEntry>) = io.github.m3e.launcher.core.ServersDat.write(storage.gameDir(inst), list)
+
+    /** Launches straight into a server (quick play) without changing the instance's saved setting. */
+    fun joinServer(inst: Instance, address: String) = play(inst.copy(quickPlay = "server:$address"))
+
     // ------------------------------------------------------------ skins & capes
 
     private val profileApi = io.github.m3e.launcher.api.ProfileApi(http)
@@ -327,7 +385,7 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
                 }
             }
             val updated = installed.copy(lastPlayed = System.currentTimeMillis())
-            saveInstance(updated)
+            saveInstance(instance(inst.id)?.let { saved -> updated.copy(quickPlay = saved.quickPlay) } ?: updated)
             if (updated.autoBackup) {
                 progress[inst.id] = Progress(tr("ワールドをバックアップ中"))
                 withContext(Dispatchers.IO) { tools.backupAll(updated) }

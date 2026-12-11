@@ -56,6 +56,13 @@ class GameInstaller(
         updated to resolve(versionId, onProgress)
     }
 
+    /** Vanilla server jar URL + SHA-1 and the Java runtime component for [mc]. */
+    suspend fun serverInfo(mc: String): Triple<String, String?, String> {
+        val json = AppJson.parseToJsonElement(ensureVanillaJson(mc).readText()) as JsonObject
+        val server = json.obj("downloads")?.obj("server") ?: throw ApiException(tr("{0} にはサーバーがありません", mc))
+        return Triple(server.str("url")!!, server.str("sha1"), javaComponent(json))
+    }
+
     private suspend fun ensureVanillaJson(mc: String): File {
         val f = File(storage.versions, "$mc/$mc.json")
         if (f.isFile) return f

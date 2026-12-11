@@ -57,7 +57,7 @@ compose.desktop {
             packageName = "M3E Launcher"
             packageVersion = appVersion
             description = "Material 3 Expressive Minecraft launcher"
-            modules("java.net.http", "jdk.crypto.ec", "java.sql")
+            modules("java.net.http", "jdk.crypto.ec", "java.sql", "java.naming", "jdk.naming.dns", "java.management", "jdk.management")
             windows {
                 menu = true
                 shortcut = true
