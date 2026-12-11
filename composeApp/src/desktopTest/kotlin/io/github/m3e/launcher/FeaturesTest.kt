@@ -77,8 +77,8 @@ class FeaturesTest {
 
     /** Every tr("…") key in the sources must have an English entry. */
     @Test fun englishCoversAllKeys() {
-        val src = File("src").takeIf { it.isDirectory } ?: File("composeApp/src")
-        val keys = src.walkTopDown().filter { it.extension == "kt" && "Test" !in it.path }
+        val root = File("src").takeIf { it.isDirectory }?.let { File("..") } ?: File(".")
+        val keys = listOf(File(root, "composeApp/src"), File(root, "shared/src")).asSequence().flatMap { it.walkTopDown() }.filter { it.extension == "kt" && "Test" !in it.path }
             .flatMap { Regex("""tr\("((?:[^"\\]|\\.)*)"""").findAll(it.readText()).map { m -> m.groupValues[1] } }
             .filter { Regex("[\\u3040-\\u30ff\\u4e00-\\u9fff]").containsMatchIn(it) }.toSet()
         assertTrue(keys.size > 150, "only found ${keys.size} keys")

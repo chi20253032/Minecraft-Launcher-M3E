@@ -9,7 +9,14 @@ Kotlin Multiplatform と Compose Multiplatform で作った、**Material 3 Expre
 - Modrinth / CurseForge での検索・依存関係の自動解決・更新チェック・有効/無効の切り替え
 - Modpack: `.mrpack` と CurseForge zip の読み込み、`.mrpack` の書き出し
 - 他ランチャーからの引き継ぎ: 公式ランチャー / Prism Launcher / MultiMC / CurseForge App / Modrinth App / ATLauncher / GDLauncher
-- 日本語 / English の切り替え、GitHub Releases を使ったアプリの自動アップデート
+- 日本語 / English の切り替え、GitHub Releases を使ったアプリの自動アップデート (ベータ版チャンネルあり)
+- クラッシュ解析と直し方の提案、起動前の前提 Mod チェック、ファイルの修復、ランチャーのログ保存
+- Mod の詳細ページ・更新内容を見てから選んで更新・スナップショットで元に戻す・バージョン移行の手伝い・お気に入り・Mod セット
+- Modpack の更新 (自分の設定は残す)、CurseForge 形式とサーバーパックの書き出し
+- インスタンスの複製・グループ・アイコン・メモ・プレイ時間、ワールドのバックアップと復元、スクリーンショット一覧
+- スキンのアップロードとマントの切り替え、アカウントの素早い切り替え
+- サーバー一覧 (servers.dat) と状態表示、自分用サーバーの起動 (コンソール付き)
+- 初回ガイド、Ctrl+K 検索、ショートカット、文字サイズ・ハイコントラスト、ポータブル版
 
 **初めての方は [docs/SETUP.md](docs/SETUP.md) を見てください** (Azure の登録手順、Mojang への申請、動作確認の手順)。
 
@@ -40,13 +47,18 @@ Kotlin Multiplatform と Compose Multiplatform で作った、**Material 3 Expre
 ## 構成
 
 ```
+shared/src/                 画面を持たない共通部分 (将来のモバイル版でも使える)
+  commonMain/  model (データモデル), api (MS認証, Mojang, Modrinth, CurseForge, ローダー情報, プロフィール), i18n (翻訳)
 composeApp/src/
-  commonMain/  model (データモデル), api (MS認証, Mojang, Modrinth, CurseForge, ローダー情報), ui/theme (M3E テーマ)
-  desktopMain/ core (保存, ダウンロード, インストール, 起動, Mod, Modpack, 引き継ぎ), ui (画面), AppState
-  desktopTest/ 単体テスト
+  commonMain/  ui/theme (M3E テーマ)
+  desktopMain/ core (保存, ダウンロード, インストール, 起動, Mod, Modpack, 引き継ぎ, サーバー, クラッシュ解析)
+               ui (画面), AppState と各コントローラー (Server / Profile / Library)
+  desktopTest/ 単体テスト・UI テスト・結合テスト (M3E_INTEGRATION=1 のときだけ実ネットワークを使う)
 ```
 
-データは OS ごとのアプリデータ領域 (`%APPDATA%/M3ELauncher`、`~/Library/Application Support/M3ELauncher`、`~/.local/share/M3ELauncher`) に保存します。`M3E_LAUNCHER_HOME` で場所を変更できます。
+静的チェック: `./gradlew detekt`。リリース手順は [docs/RELEASE.md](docs/RELEASE.md)。
+
+データは OS ごとのアプリデータ領域 (`%APPDATA%/M3ELauncher`、`~/Library/Application Support/M3ELauncher`、`~/.local/share/M3ELauncher`) に保存します。`M3E_LAUNCHER_HOME` で場所を変更できます。ポータブル版 (`portable.txt` があるとき) は、展開したフォルダの `data/` に保存します。
 
 ## セキュリティと規約について
 

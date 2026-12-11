@@ -78,7 +78,7 @@ class ModManager(
                 }
                 if (!dep.required || (f.provider to dep.projectId) in presentProjects) continue
                 val p = provider(f.provider)
-                val depFile = (if (dep.versionId != null && p is ModrinthApi) p.version(dep.versionId) else null)
+                val depFile = (if (dep.versionId != null && p is ModrinthApi) p.version(dep.versionId!!) else null)
                     ?: p.versions(dep.projectId, inst.mcVersion, inst.loader, ContentKind.MOD).firstOrNull()
                 val depTitle = p.project(dep.projectId)?.title ?: dep.projectId
                 if (depFile == null) warnings += tr("{0} の前提 Mod「{1}」に対応するバージョンが見つかりません", t, depTitle)
@@ -91,7 +91,7 @@ class ModManager(
                 File(storage.gameDir(inst), e.key).delete(); File(storage.gameDir(inst), e.key + ".disabled").delete(); idx.remove(e.key)
             }
             val target = File(storage.gameDir(inst), "$folder/${f.fileName}")
-            downloader.download(DownloadTask(f.url, target, f.sha1))
+            downloader.download(DownloadTask(f.url!!, target, f.sha1))
             idx["$folder/${f.fileName}"] = InstalledContent(f.fileName, f.provider, f.projectId, f.versionId, t, f.name, f.sha1, folder)
             installed += f
         }

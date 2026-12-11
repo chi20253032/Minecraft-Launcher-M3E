@@ -102,7 +102,7 @@ class ModpackManager(
                 if (f.url == null) { manual += f; null }
                 else {
                     idx["$folder/${f.fileName}"] = InstalledContent(f.fileName, "curseforge", f.projectId, f.versionId, f.fileName, f.name, f.sha1, folder)
-                    DownloadTask(f.url, File(gameDir, "$folder/${f.fileName}"), f.sha1)
+                    DownloadTask(f.url!!, File(gameDir, "$folder/${f.fileName}"), f.sha1)
                 }
             }
             downloader.downloadAll(tr("Modpack のファイル"), tasks, onProgress = onProgress)
