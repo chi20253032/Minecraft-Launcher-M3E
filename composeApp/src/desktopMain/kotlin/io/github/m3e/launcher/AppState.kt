@@ -388,7 +388,7 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
             saveInstance(instance(inst.id)?.let { saved -> updated.copy(quickPlay = saved.quickPlay) } ?: updated)
             if (updated.autoBackup) {
                 progress[inst.id] = Progress(tr("ワールドをバックアップ中"))
-                withContext(Dispatchers.IO) { tools.backupAll(updated) }
+                withContext(Dispatchers.IO) { tools.backupAll(updated, settings.backupKeep) }
             }
             progress[inst.id] = Progress(tr("起動中"))
             val cmd = launcher.buildCommand(updated, version, fresh, settings) + tools.quickPlayArgs(updated)
@@ -481,7 +481,7 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
 
     fun backupWorld(inst: Instance, world: File) = guarded("backup") {
         progress["backup"] = Progress(tr("ワールドをバックアップ中"))
-        val f = withContext(Dispatchers.IO) { tools.backupWorld(inst, world) }
+        val f = withContext(Dispatchers.IO) { tools.backupWorld(inst, world, settings.backupKeep) }
         notify(tr("{0} を作成しました", f.name))
     }
 
@@ -666,7 +666,7 @@ class AppState(private val scope: CoroutineScope, val storage: Storage = Storage
         downloader.download(io.github.m3e.launcher.core.DownloadTask(url, tmp, file.sha1))
         withContext(Dispatchers.IO) {
             mods.snapshot(inst, "before pack update")
-            tools.backupAll(inst)
+            tools.backupAll(inst, settings.backupKeep)
             modpacks.removePackFiles(inst, origin.files)
         }
         val r = modpacks.import(tmp, into = inst) { progress["modpack"] = it }

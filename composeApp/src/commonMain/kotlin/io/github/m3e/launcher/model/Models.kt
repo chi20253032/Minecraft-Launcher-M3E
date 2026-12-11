@@ -107,6 +107,8 @@ data class Settings(
     val modSets: List<ModSet> = emptyList(),
     /** Instance sort: RECENT, NAME, VERSION, PLAYTIME. */
     val instanceSort: String = "RECENT",
+    /** World backups kept per world. */
+    val backupKeep: Int = 10,
 )
 
 /** Mod metadata stored next to installed files (mods/.m3e/<file>.json). */

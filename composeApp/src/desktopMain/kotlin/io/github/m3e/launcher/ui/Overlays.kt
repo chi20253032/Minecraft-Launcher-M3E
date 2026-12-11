@@ -169,7 +169,7 @@ fun DownloadQueue(state: AppState, modifier: Modifier = Modifier) {
 @Composable
 fun OfflineChip(state: AppState, modifier: Modifier = Modifier) {
     if (!state.offline) return
-    androidx.compose.material3.AssistChip(onClick = {}, label = { Text(tr("オフライン")) }, modifier = modifier,
+    androidx.compose.material3.AssistChip(onClick = {}, label = { Text(tr("オフライン"), style = MaterialTheme.typography.labelSmall) }, modifier = modifier,
         leadingIcon = { Icon(Icons.Outlined.CloudOff, null) })
 }
 

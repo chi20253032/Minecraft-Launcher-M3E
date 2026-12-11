@@ -41,7 +41,7 @@ class InstanceTools(private val storage: Storage) {
         return out
     }
 
-    fun backupAll(inst: Instance) = worlds(inst).forEach { backupWorld(inst, it) }
+    fun backupAll(inst: Instance, keep: Int = 10) = worlds(inst).forEach { backupWorld(inst, it, keep) }
 
     /** Restores a backup; an existing world of the same name is moved aside first, never deleted. */
     fun restore(inst: Instance, backup: File): File {

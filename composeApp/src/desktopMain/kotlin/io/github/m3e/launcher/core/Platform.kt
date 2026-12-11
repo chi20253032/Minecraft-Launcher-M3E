@@ -47,4 +47,24 @@ object Platform {
             ProcessBuilder(cmd).start()
         }
     }
+
+    fun openFile(f: File) {
+        runCatching { java.awt.Desktop.getDesktop().open(f) }.recoverCatching {
+            val cmd = when (os) { Os.WINDOWS -> listOf("cmd", "/c", "start", "", f.path); Os.MAC -> listOf("open", f.path); Os.LINUX -> listOf("xdg-open", f.path) }
+            ProcessBuilder(cmd).start()
+        }
+    }
+
+    /** Puts an image file on the system clipboard. */
+    fun copyImage(f: File) {
+        runCatching {
+            val img = javax.imageio.ImageIO.read(f) ?: return
+            val t = object : java.awt.datatransfer.Transferable {
+                override fun getTransferDataFlavors() = arrayOf(java.awt.datatransfer.DataFlavor.imageFlavor)
+                override fun isDataFlavorSupported(fl: java.awt.datatransfer.DataFlavor) = fl == java.awt.datatransfer.DataFlavor.imageFlavor
+                override fun getTransferData(fl: java.awt.datatransfer.DataFlavor): Any = img
+            }
+            java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(t, null)
+        }
+    }
 }

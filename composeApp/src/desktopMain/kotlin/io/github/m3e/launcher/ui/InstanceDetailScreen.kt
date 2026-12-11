@@ -328,6 +328,8 @@ private fun WorldsTab(state: AppState, inst: Instance) {
             Text(tr("起動前に自動バックアップ"))
             Spacer(Modifier.width(8.dp))
             Switch(inst.autoBackup, { state.saveInstance(inst.copy(autoBackup = it)) })
+            Spacer(Modifier.width(12.dp))
+            Dropdown(tr("保存する世代"), listOf(3, 5, 10, 20, 50), state.settings.backupKeep, { "$it" }, { v -> state.updateSettings { it.copy(backupKeep = v) } }, Modifier.width(140.dp))
         }
         ProgressPanel(state.progress["backup"], Modifier.padding(top = 8.dp))
         if (saves.isEmpty()) Text(tr("ワールドはまだありません"), Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -368,15 +370,20 @@ private fun WorldsTab(state: AppState, inst: Instance) {
 
 @Composable
 private fun ScreenshotsTab(state: AppState, inst: Instance) {
-    val shots = remember(inst.id) { state.tools.screenshots(inst) }
+    var refreshShots by remember { mutableIntStateOf(0) }
+    val shots = remember(inst.id, refreshShots) { state.tools.screenshots(inst) }
     if (shots.isEmpty()) { Text(tr("スクリーンショットはまだありません (F2 で撮影)"), color = MaterialTheme.colorScheme.onSurfaceVariant); return }
     androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Adaptive(220.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         items(shots.size, key = { shots[it].name }) { i ->
             val f = shots[i]
             val img = remember(f) { runCatching { org.jetbrains.skia.Image.makeFromEncoded(f.readBytes()).toComposeImageBitmap() }.getOrNull() }
-            Card(onClick = { Platform.openFolder(f) }, shape = MaterialTheme.shapes.large) {
+            Card(onClick = { Platform.openFile(f) }, shape = MaterialTheme.shapes.large) {
                 if (img != null) androidx.compose.foundation.Image(img, f.name, Modifier.fillMaxWidth().aspectRatio(16f / 9f), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                Text(f.nameWithoutExtension, Modifier.padding(8.dp), style = MaterialTheme.typography.labelMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(f.nameWithoutExtension, Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.labelMedium)
+                    IconButton(onClick = { Platform.copyImage(f) }) { Icon(Icons.Outlined.ContentCopy, tr("コピー")) }
+                    IconButton(onClick = { f.delete(); refreshShots++ }) { Icon(Icons.Outlined.Delete, tr("削除")) }
+                }
             }
         }
     }
@@ -421,7 +428,7 @@ private fun InstanceSettingsTab(state: AppState, inst: Instance) {
     val maxMem = (total?.toFloat() ?: 32768f).coerceIn(2048f, 65536f)
     Column(Modifier.width(620.dp).androidxScroll(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            InstanceIcon(inst.copy(iconPath = iconPath), 56.dp)
+            InstanceIcon(inst.copy(iconPath = iconPath), 56.dp, shared = false)
             OutlinedButton(onClick = { pickFile(tr("アイコン画像を選択"), listOf("png", "jpg", "jpeg"))?.let { iconPath = it.path } }) { Text(tr("アイコンを変更")) }
             if (iconPath != null) TextButton(onClick = { iconPath = null }) { Text(tr("既定に戻す")) }
         }
@@ -438,6 +445,7 @@ private fun InstanceSettingsTab(state: AppState, inst: Instance) {
             TextButton(onClick = { memory = recommended.toFloat() }) { Text(tr("おすすめ: {0} MB", recommended)) }
         }
         Slider(memory, { memory = (it / 512).toInt() * 512f }, valueRange = 1024f..maxMem)
+        if (total != null && memory > total * 0.75f) Text(tr("PC のメモリの 3/4 を超えています。ゲームや OS が重くなることがあります"), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         total?.let { Text(tr("この PC のメモリ: {0} MB", it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Dropdown(tr("JVM 引数のプリセット"), io.github.m3e.launcher.core.InstanceTools.jvmPresets, io.github.m3e.launcher.core.InstanceTools.jvmPresets.firstOrNull { it.second == jvmArgs }, { tr(it.first) }, { jvmArgs = it.second }, Modifier.fillMaxWidth())
         OutlinedTextField(jvmArgs, { jvmArgs = it }, label = { Text(tr("追加の JVM 引数")) }, singleLine = true, modifier = Modifier.fillMaxWidth())

@@ -62,7 +62,8 @@ fun App(state: AppState) {
     val seed = androidx.compose.runtime.remember(skin, state.settings.seedColor) { skin?.let(::skinSeedColor) ?: Color(state.settings.seedColor.toInt()) }
     LauncherTheme(seed = seed, dark = state.settings.darkTheme, highContrast = state.settings.highContrast, fontScale = state.settings.fontScale) {
         Surface(color = MaterialTheme.colorScheme.surface) {
-            Box(Modifier.fillMaxSize()) {
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                val narrow = maxWidth < 960.dp
                 Row(Modifier.fillMaxSize()) {
                     WideNavigationRail(
                         header = { AccountSwitcher(state) },
@@ -72,7 +73,7 @@ fun App(state: AppState) {
                                 selected = state.destination == item.dest,
                                 onClick = { state.destination = item.dest; if (item.dest == Destination.INSTANCES) state.openInstanceId = null },
                                 icon = { Icon(item.icon, null) },
-                                label = { Text(tr(item.label)) },
+                                label = if (narrow) null else ({ Text(tr(item.label)) }),
                                 railExpanded = false,
                             )
                         }
@@ -83,21 +84,26 @@ fun App(state: AppState) {
                         shape = MaterialTheme.shapes.extraLarge,
                     ) {
                         val motion = MaterialTheme.motionScheme
-                        AnimatedContent(
-                            targetState = state.destination to state.openInstanceId,
-                            transitionSpec = {
-                                (fadeIn(motion.defaultEffectsSpec()) + slideInVertically(motion.defaultSpatialSpec()) { it / 16 })
-                                    .togetherWith(fadeOut(motion.fastEffectsSpec()))
-                            },
-                        ) { (dest, openId) ->
-                            Box(Modifier.fillMaxSize().padding(28.dp)) {
-                                when (dest) {
-                                    Destination.HOME -> HomeScreen(state)
-                                    Destination.INSTANCES -> if (openId != null) InstanceDetailScreen(state, openId) else InstancesScreen(state)
-                                    Destination.DISCOVER -> DiscoverScreen(state)
-                                    Destination.IMPORT -> ImportScreen(state)
-                                    Destination.ACCOUNTS -> AccountsScreen(state)
-                                    Destination.SETTINGS -> SettingsScreen(state)
+                        androidx.compose.animation.SharedTransitionLayout {
+                            val shared = this
+                            AnimatedContent(
+                                targetState = state.destination to state.openInstanceId,
+                                transitionSpec = {
+                                    (fadeIn(motion.defaultEffectsSpec()) + slideInVertically(motion.defaultSpatialSpec()) { it / 16 })
+                                        .togetherWith(fadeOut(motion.fastEffectsSpec()))
+                                },
+                            ) { (dest, openId) ->
+                                androidx.compose.runtime.CompositionLocalProvider(LocalSharedScope provides shared, LocalAnimScope provides this) {
+                                    Box(Modifier.fillMaxSize().padding(if (state.settings.compactLayout || narrow) 16.dp else 28.dp)) {
+                                        when (dest) {
+                                            Destination.HOME -> HomeScreen(state)
+                                            Destination.INSTANCES -> if (openId != null) InstanceDetailScreen(state, openId) else InstancesScreen(state)
+                                            Destination.DISCOVER -> DiscoverScreen(state)
+                                            Destination.IMPORT -> ImportScreen(state)
+                                            Destination.ACCOUNTS -> AccountsScreen(state)
+                                            Destination.SETTINGS -> SettingsScreen(state)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -106,7 +112,7 @@ fun App(state: AppState) {
                 SnackbarHost(state.snackbar, Modifier.align(Alignment.BottomCenter).padding(24.dp))
                 ErrorDialogs(state)
                 DownloadQueue(state, Modifier.align(Alignment.BottomEnd).padding(24.dp))
-                OfflineChip(state, Modifier.align(Alignment.TopEnd).padding(20.dp))
+                OfflineChip(state, Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 16.dp))
                 if (state.paletteOpen) CommandPalette(state)
                 UpgradeDialog(state)
                 if (state.showOnboarding) OnboardingDialog(state)
@@ -210,4 +216,15 @@ private fun AccountSwitcher(state: AppState) {
             androidx.compose.material3.DropdownMenuItem(text = { Text(tr("アカウントを管理")) }, onClick = { state.destination = Destination.ACCOUNTS; state.openInstanceId = null; open = false })
         }
     }
+}
+
+internal val LocalSharedScope = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.animation.SharedTransitionScope?> { null }
+internal val LocalAnimScope = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.animation.AnimatedVisibilityScope?> { null }
+
+/** Lets an instance's icon fly from its card to the detail header. */
+@Composable
+internal fun Modifier.sharedInstance(id: String): Modifier {
+    val shared = LocalSharedScope.current ?: return this
+    val anim = LocalAnimScope.current ?: return this
+    return with(shared) { this@sharedInstance.sharedElement(rememberSharedContentState("instance-icon-$id"), anim) }
 }
