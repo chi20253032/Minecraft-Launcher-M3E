@@ -204,8 +204,8 @@ class AppState(internal val scope: CoroutineScope, val storage: Storage = Storag
                 io.github.m3e.launcher.core.UpdateResult.RESTART_NOW -> { io.github.m3e.launcher.core.Updater.relaunch(); kotlin.system.exitProcess(0) }
                 io.github.m3e.launcher.core.UpdateResult.RESTARTED_LATER -> kotlin.system.exitProcess(0) // a hidden helper swaps the files and restarts
                 io.github.m3e.launcher.core.UpdateResult.OPENED_INSTALLER ->
-                    if (Platform.os != io.github.m3e.launcher.core.Os.LINUX) kotlin.system.exitProcess(0)
-                    else notify(tr("ダウンロードした .deb をパッケージマネージャーでインストールしてください"))
+                    if (Platform.os == io.github.m3e.launcher.core.Os.WINDOWS) kotlin.system.exitProcess(0)
+                    else notify(tr("ダウンロードした zip を展開して起動すると、インストール画面が出ます"))
                 io.github.m3e.launcher.core.UpdateResult.OPENED_PAGE -> Unit
             }
         }

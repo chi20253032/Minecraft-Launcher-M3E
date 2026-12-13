@@ -47,3 +47,7 @@ Windows の SmartScreen と macOS の Gatekeeper の警告をなくすには、�
 - **Windows のインストーラ**: `M3ELauncher-<ver>-setup.exe`。`packaging/windows/SetupStub.cs` (CI で csc がビルド) にアプリの zip を連結したもの。起動すると一時フォルダに展開して `M3E Launcher.exe --setup` を実行し、Compose (M3E) のセットアップ画面を出す。インストール先は既定で `%LOCALAPPDATA%\Programs\M3E Launcher` (管理者権限不要)。「インストールされているアプリ」から `--uninstall` で削除できる。
 - **差分アップデート**: アップデーターはリリースの `*-portable-<os>.zip` の中央ディレクトリを HTTP Range で読み、CRC-32 が違うファイルだけを取得する。Windows では終了後に非表示の PowerShell が入れ替えて再起動、macOS / Linux はその場で入れ替えて再起動する。書き込めない場所 (旧 MSI、システムの .deb) のときだけインストーラを使う。
 - **ファイル選択**: LWJGL の nativefiledialog で、Windows はエクスプローラーと同じ新しいダイアログ (IFileDialog)、macOS は NSOpenPanel、Linux は GTK を使う。使えない環境では AWT/Swing に戻る。
+
+## 旧形式の配布終了 (1.3.0〜)
+
+MSI / dmg / deb は配布しない。Windows は `*-setup.exe`、macOS / Linux は `*-installer-<os>.zip` (展開して起動するとセットアップ画面が出る)、ほかにポータブル版 zip。旧形式のまま起動したコピーは移行画面を出す。設定画面のバージョン横に「新形式 / 旧形式 / ポータブル版」を表示する。

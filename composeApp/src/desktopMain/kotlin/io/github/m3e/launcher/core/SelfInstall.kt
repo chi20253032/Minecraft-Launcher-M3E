@@ -28,6 +28,16 @@ object SelfInstall {
         Os.LINUX -> File(dir, "bin/$APP_NAME")
     }
 
+    enum class Kind { NEW, OLD, PORTABLE, DEV }
+
+    /** NEW = the M3E setup's own install; OLD = an MSI / .dmg / .deb package; PORTABLE = portable zip. */
+    fun kind(): Kind = when {
+        DeltaUpdate.installRoot() == null -> Kind.DEV
+        Storage.portableDir() != null -> Kind.PORTABLE
+        isInstalledCopy() -> Kind.NEW
+        else -> Kind.OLD
+    }
+
     /** True when this copy already runs from where it was installed. */
     fun isInstalledCopy(): Boolean {
         val root = DeltaUpdate.installRoot() ?: return false

@@ -14,8 +14,9 @@ object Migration {
         val root = DeltaUpdate.installRoot() ?: return false
         if (Storage.portableDir() != null || SelfInstall.isInstalledCopy()) return false
         if (System.getProperty("m3e.noMigration") != null) return false
-        // On Windows every packaged copy outside the setup's install came from the MSI, wherever it was put
-        return Platform.os == Os.WINDOWS || !DeltaUpdate.canUpdateInPlace(root)
+        // Any packaged copy outside the setup's install is an old package (MSI/.dmg/.deb) or a freshly
+        // unpacked download, and goes to the self-managed install
+        return root.exists()
     }
 
     /** After the new copy is installed: removes the MSI once this process exits, then starts the new copy. */

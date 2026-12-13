@@ -61,7 +61,7 @@ jobs:
         run: ./gradlew :composeApp:desktopTest -PappVersion=${{ env.APP_VERSION }}
       - name: Package
         shell: bash
-        run: ./gradlew :composeApp:packageDistributionForCurrentOS :composeApp:createDistributable -PappVersion=${{ env.APP_VERSION }}
+        run: ./gradlew :composeApp:createDistributable -PappVersion=${{ env.APP_VERSION }}
       - name: M3E setup (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -71,6 +71,13 @@ jobs:
           Pop-Location
           ./packaging/windows/build-setup.ps1 -AppZip app.zip -Out "M3ELauncher-$env:APP_VERSION-setup.exe"
       # Also the source of in-place (delta) updates: the updater reads single files out of it with Range requests
+      # macOS / Linux installer: unzip and run; the app shows the M3E setup and installs itself
+      - name: Installer zip (macOS / Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          cd composeApp/build/compose/binaries/main/app
+          zip -qry ../../../../../../M3ELauncher-${APP_VERSION}-installer-$(echo "$RUNNER_OS" | tr A-Z a-z).zip .
       - name: Portable zip
         shell: bash
         run: |
@@ -83,9 +90,7 @@ jobs:
           name: installer-${{ matrix.os }}
           path: |
             M3ELauncher-*-setup.exe
-            composeApp/build/compose/binaries/main/msi/*.msi
-            composeApp/build/compose/binaries/main/dmg/*.dmg
-            composeApp/build/compose/binaries/main/deb/*.deb
+            M3ELauncher-*-installer-*.zip
             M3ELauncher-*-portable-*.zip
 
   publish:
@@ -104,9 +109,7 @@ jobs:
           # Artifacts keep their folders (composeApp/build/compose/binaries/main/msi/...), so search recursively
           files: |
             dist/**/*-setup.exe
-            dist/**/*.msi
-            dist/**/*.dmg
-            dist/**/*.deb
+            dist/**/M3ELauncher-*-installer-*.zip
             dist/**/*-portable-*.zip
           generate_release_notes: true
           # Tags such as v1.2.0-beta.1 become pre-releases (the launcher's beta channel)
