@@ -41,7 +41,11 @@ object SelfInstall {
             .redirectErrorStream(true).start()
         val out = p.inputStream.bufferedReader(Charsets.UTF_8).readText(); p.waitFor()
         out.lines().firstOrNull { "InstallLocation" in it }?.substringAfter("REG_SZ")?.trim()?.let(::File)
-    }.getOrNull()
+    }.getOrNull() ?: msiDir()
+
+    /** A copy installed by the old per-user MSI (1.1.0 and earlier): updated in place rather than installed twice. */
+    fun msiDir(): File? = if (Platform.os != Os.WINDOWS) null
+    else System.getenv("LOCALAPPDATA")?.let { File(it, APP_NAME) }?.takeIf { exeIn(it).isFile }
 
     /** Copies the app and creates shortcuts. [onProgress] gets (done, total) file counts. */
     fun install(o: Options, onProgress: (Int, Int) -> Unit) {
@@ -59,7 +63,8 @@ object SelfInstall {
             onProgress(i + 1, files.size)
         }
         when (Platform.os) {
-            Os.WINDOWS -> registerWindows(dir, o)
+            // the MSI already owns the shortcuts and the Installed apps entry of its folder
+            Os.WINDOWS -> if (msiDir()?.canonicalFile != dir.canonicalFile) registerWindows(dir, o)
             Os.LINUX -> if (o.startMenu) linuxDesktopEntry(dir)
             Os.MAC -> Unit // ~/Applications already shows up in Launchpad
         }

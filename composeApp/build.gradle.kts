@@ -80,8 +80,9 @@ compose.desktop {
         mainClass = "io.github.m3e.launcher.MainKt"
         jvmArgs += listOf("-Dfile.encoding=UTF-8", "-Dm3e.version=$appVersion")
         nativeDistributions {
-            // Windows uses the M3E setup (packaging/windows) instead of an MSI
-            targetFormats(TargetFormat.Dmg, TargetFormat.Deb)
+            // Windows: the M3E setup (packaging/windows) is the installer; the MSI is kept only so that
+            // 1.1.0 copies (whose updater runs the release .msi) upgrade in place instead of reinstalling
+            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "M3E Launcher"
             packageVersion = appVersion.substringBefore("-") // installers need a plain x.y.z
             description = "Material 3 Expressive Minecraft launcher"

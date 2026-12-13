@@ -83,6 +83,7 @@ jobs:
           name: installer-${{ matrix.os }}
           path: |
             M3ELauncher-*-setup.exe
+            composeApp/build/compose/binaries/main/msi/*.msi
             composeApp/build/compose/binaries/main/dmg/*.dmg
             composeApp/build/compose/binaries/main/deb/*.deb
             M3ELauncher-*-portable-*.zip
@@ -103,6 +104,7 @@ jobs:
           # Artifacts keep their folders (composeApp/build/compose/binaries/main/msi/...), so search recursively
           files: |
             dist/**/*-setup.exe
+            dist/**/*.msi
             dist/**/*.dmg
             dist/**/*.deb
             dist/**/*-portable-*.zip
