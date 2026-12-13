@@ -53,7 +53,7 @@ class DeltaUpdateTest {
 
         val staging = File(root, ".update/files")
         DeltaUpdate.download(reader, total, plan, remote, staging) {}
-        assertFalse(DeltaUpdate.apply(plan, staging)) // applied right away on Linux
+        DeltaUpdate.applyNow(plan, staging)
 
         assertEquals("new code!", File(root, "app/launcher.jar").readText())
         assertEquals("brand new", File(root, "app/added.jar").readText())

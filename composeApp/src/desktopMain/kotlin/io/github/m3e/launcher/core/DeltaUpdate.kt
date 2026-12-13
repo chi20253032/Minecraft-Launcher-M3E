@@ -181,25 +181,27 @@ object DeltaUpdate {
         }
     }
 
+    /** Moves the staged files over the installed ones right away (files not in use). */
+    fun applyNow(plan: Plan, staging: File) {
+        val stagedFiles = staging.walkTopDown().filter { it.isFile }.toList()
+        for (f in stagedFiles) {
+            val target = File(plan.root, f.relativeTo(staging).path)
+            target.parentFile.mkdirs()
+            Files.move(f.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            val path = target.invariantSeparatorsPath
+            if ("/bin/" in path || "/MacOS/" in path || target.name == "jspawnhelper") target.setExecutable(true)
+        }
+        plan.removed.forEach { it.delete() }
+        staging.deleteRecursively()
+    }
+
     /**
      * Puts the staged files in place. On macOS/Linux this happens now (renaming over a file the JVM has open is
      * safe there); Windows locks files in use, so a hidden script applies them once this process has exited.
      * Returns true when the caller must exit for the update to finish.
      */
     fun apply(plan: Plan, staging: File): Boolean {
-        val stagedFiles = staging.walkTopDown().filter { it.isFile }.toList()
-        if (Platform.os != Os.WINDOWS) {
-            for (f in stagedFiles) {
-                val target = File(plan.root, f.relativeTo(staging).path)
-                target.parentFile.mkdirs()
-                Files.move(f.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-                val path = target.invariantSeparatorsPath
-                if ("/bin/" in path || "/MacOS/" in path || target.name == "jspawnhelper") target.setExecutable(true)
-            }
-            plan.removed.forEach { it.delete() }
-            staging.deleteRecursively()
-            return false
-        }
+        if (Platform.os != Os.WINDOWS) { applyNow(plan, staging); return false }
         val script = File(staging.parentFile, "apply.ps1")
         val pid = ProcessHandle.current().pid()
         val exe = System.getProperty("jpackage.app-path")
