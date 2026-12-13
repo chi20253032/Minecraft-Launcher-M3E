@@ -203,24 +203,27 @@ fun formatCount(n: Long): String = when {
     else -> n.toString()
 }
 
-fun pickFile(title: String, extensions: List<String>): java.io.File? {
-    val d = java.awt.FileDialog(null as java.awt.Frame?, title, java.awt.FileDialog.LOAD)
-    d.setFilenameFilter { _, name -> extensions.any { name.endsWith(it, ignoreCase = true) } }
-    d.isVisible = true
-    return d.file?.let { java.io.File(d.directory, it) }
-}
+fun pickFile(title: String, extensions: List<String>): java.io.File? =
+    io.github.m3e.launcher.core.NativeDialogs.open(title, extensions) ?: run {
+        val d = java.awt.FileDialog(null as java.awt.Frame?, title, java.awt.FileDialog.LOAD)
+        d.setFilenameFilter { _, name -> extensions.any { name.endsWith(it, ignoreCase = true) } }
+        d.isVisible = true
+        d.file?.let { java.io.File(d.directory, it) }
+    }.takeIf { it != io.github.m3e.launcher.core.NativeDialogs.CANCELLED }
 
-fun saveFile(title: String, suggested: String): java.io.File? {
-    val d = java.awt.FileDialog(null as java.awt.Frame?, title, java.awt.FileDialog.SAVE)
-    d.file = suggested
-    d.isVisible = true
-    return d.file?.let { java.io.File(d.directory, it) }
-}
+fun saveFile(title: String, suggested: String): java.io.File? =
+    io.github.m3e.launcher.core.NativeDialogs.save(suggested) ?: run {
+        val d = java.awt.FileDialog(null as java.awt.Frame?, title, java.awt.FileDialog.SAVE)
+        d.file = suggested
+        d.isVisible = true
+        d.file?.let { java.io.File(d.directory, it) }
+    }.takeIf { it != io.github.m3e.launcher.core.NativeDialogs.CANCELLED }
 
-fun pickDirectory(title: String): java.io.File? {
-    val chooser = javax.swing.JFileChooser().apply { dialogTitle = title; fileSelectionMode = javax.swing.JFileChooser.DIRECTORIES_ONLY }
-    return if (chooser.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
-}
+fun pickDirectory(title: String): java.io.File? =
+    io.github.m3e.launcher.core.NativeDialogs.folder() ?: run {
+        val chooser = javax.swing.JFileChooser().apply { dialogTitle = title; fileSelectionMode = javax.swing.JFileChooser.DIRECTORIES_ONLY }
+        if (chooser.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
+    }.takeIf { it != io.github.m3e.launcher.core.NativeDialogs.CANCELLED }
 
 /** Custom icon image of an instance, or its generated shape avatar. */
 @Composable

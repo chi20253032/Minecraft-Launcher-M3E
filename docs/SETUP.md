@@ -149,7 +149,7 @@ CurseForge の検索、CurseForge の Modpack、CurseForge の Mod の識別と�
 
 ## 参考: アプリの配布 (リリース)
 
-`v1.0.1` のようなタグを push すると、GitHub Actions が Windows (.msi)、macOS (.dmg)、Linux (.deb) のインストーラを作り、GitHub Release として公開します。
+`v1.0.1` のようなタグを push すると、GitHub Actions が Windows (M3E 製セットアップ .exe)、macOS (.dmg)、Linux (.deb) のインストーラを作り、GitHub Release として公開します。
 
 ```bash
 git tag v1.0.1
