@@ -25,6 +25,14 @@ jobs:
         run: ./gradlew detekt
       - name: Package
         run: ./gradlew :composeApp:packageDistributionForCurrentOS :composeApp:createDistributable
+      - name: M3E setup (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Push-Location composeApp/build/compose/binaries/main/app
+          7z a -tzip ../../../../../../app.zip . | Out-Null
+          Pop-Location
+          ./packaging/windows/build-setup.ps1 -AppZip app.zip -Out m3e-launcher-setup.exe
       - name: Portable zip
         shell: bash
         run: |
@@ -37,6 +45,7 @@ jobs:
         with:
           name: installer-${{ matrix.os }}
           path: |
+            m3e-launcher-setup.exe
             composeApp/build/compose/binaries/main/msi/*.msi
             composeApp/build/compose/binaries/main/dmg/*.dmg
             composeApp/build/compose/binaries/main/deb/*.deb

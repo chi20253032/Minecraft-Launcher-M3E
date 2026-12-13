@@ -19,6 +19,17 @@ detekt {
 
 val appVersion = providers.gradleProperty("appVersion").get()
 
+// Natives for the native file dialogs (nativefiledialog via LWJGL), for the OS being packaged
+val lwjglNatives = run {
+    val os = System.getProperty("os.name").lowercase()
+    val arm = System.getProperty("os.arch").let { it == "aarch64" || it == "arm64" }
+    when {
+        "win" in os -> if (arm) "natives-windows-arm64" else "natives-windows"
+        "mac" in os -> if (arm) "natives-macos-arm64" else "natives-macos"
+        else -> if (arm) "natives-linux-arm64" else "natives-linux"
+    }
+}
+
 kotlin {
     jvmToolchain(21)
     jvm("desktop")
@@ -47,6 +58,10 @@ kotlin {
                 implementation(libs.ktor.client.cio)
                 implementation(libs.coroutines.swing)
                 implementation(libs.sqlite.jdbc)
+                implementation(libs.lwjgl.core)
+                implementation(libs.lwjgl.nfd)
+                runtimeOnly("org.lwjgl:lwjgl:${libs.versions.lwjgl.get()}:$lwjglNatives")
+                runtimeOnly("org.lwjgl:lwjgl-nfd:${libs.versions.lwjgl.get()}:$lwjglNatives")
             }
         }
         val desktopTest by getting {
@@ -65,11 +80,13 @@ compose.desktop {
         mainClass = "io.github.m3e.launcher.MainKt"
         jvmArgs += listOf("-Dfile.encoding=UTF-8", "-Dm3e.version=$appVersion")
         nativeDistributions {
+            // Windows: the M3E setup (packaging/windows) is the installer; the MSI is kept only so that
+            // 1.1.0 copies (whose updater runs the release .msi) upgrade in place instead of reinstalling
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "M3E Launcher"
             packageVersion = appVersion.substringBefore("-") // installers need a plain x.y.z
             description = "Material 3 Expressive Minecraft launcher"
-            modules("java.net.http", "jdk.crypto.ec", "java.sql", "java.naming", "jdk.naming.dns", "java.management", "jdk.management")
+            modules("java.net.http", "jdk.crypto.ec", "java.sql", "java.naming", "jdk.naming.dns", "java.management", "jdk.management", "jdk.unsupported")
             windows {
                 menu = true
                 shortcut = true

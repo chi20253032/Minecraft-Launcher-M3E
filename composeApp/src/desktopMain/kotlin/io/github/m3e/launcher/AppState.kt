@@ -200,9 +200,14 @@ class AppState(internal val scope: CoroutineScope, val storage: Storage = Storag
     fun installAppUpdate() {
         val u = appUpdate ?: return
         guarded("update") {
-            updater.install(u) { progress["update"] = it }
-            if (Platform.os != io.github.m3e.launcher.core.Os.LINUX) kotlin.system.exitProcess(0)
-            else notify(tr("ダウンロードした .deb をパッケージマネージャーでインストールしてください"))
+            when (updater.install(u) { progress["update"] = it }) {
+                io.github.m3e.launcher.core.UpdateResult.RESTART_NOW -> { io.github.m3e.launcher.core.Updater.relaunch(); kotlin.system.exitProcess(0) }
+                io.github.m3e.launcher.core.UpdateResult.RESTARTED_LATER -> kotlin.system.exitProcess(0) // a hidden helper swaps the files and restarts
+                io.github.m3e.launcher.core.UpdateResult.OPENED_INSTALLER ->
+                    if (Platform.os != io.github.m3e.launcher.core.Os.LINUX) kotlin.system.exitProcess(0)
+                    else notify(tr("ダウンロードした .deb をパッケージマネージャーでインストールしてください"))
+                io.github.m3e.launcher.core.UpdateResult.OPENED_PAGE -> Unit
+            }
         }
     }
 

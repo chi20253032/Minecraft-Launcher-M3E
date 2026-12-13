@@ -35,7 +35,7 @@ Kotlin Multiplatform と Compose Multiplatform で作った、**Material 3 Expre
 ```bash
 ./gradlew :composeApp:run                              # 起動
 ./gradlew :composeApp:desktopTest                      # テスト
-./gradlew :composeApp:packageDistributionForCurrentOS  # インストーラ (msi / dmg / deb) を作成
+./gradlew :composeApp:packageDistributionForCurrentOS  # インストーラ (dmg / deb) を作成。Windows のセットアップ exe は CI の packaging/windows で作る
 ```
 
 リリース: `v1.2.3` のようなタグを push すると、`.github/workflows/release.yml` が3つの OS のインストーラを GitHub Release に公開します。アプリのバージョンは `gradle.properties` の `appVersion` (リリース時はタグ) で決まります。

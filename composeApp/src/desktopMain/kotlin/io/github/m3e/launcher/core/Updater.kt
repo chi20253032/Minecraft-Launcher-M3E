@@ -6,11 +6,20 @@ import io.ktor.client.call.body
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.io.File
 
-data class AppUpdate(val version: String, val notes: String, val pageUrl: String, val assetName: String?, val assetUrl: String?)
+data class AppUpdate(
+    val version: String, val notes: String, val pageUrl: String, val assetName: String?, val assetUrl: String?,
+    /** The app zip read for in-place (delta) updates. */
+    val zipUrl: String? = null,
+)
+
+/** How [Updater.install] finished. */
+enum class UpdateResult { RESTART_NOW, RESTARTED_LATER, OPENED_INSTALLER, OPENED_PAGE }
 
 /** Checks GitHub Releases of this project and installs the package for the current OS. */
 class Updater(private val http: HttpClient, private val downloader: Downloader, private val cacheDir: File) {
@@ -33,29 +42,63 @@ class Updater(private val http: HttpClient, private val downloader: Downloader, 
         }
         val latest = r.tag.removePrefix("v")
         if (r.draft || (r.prerelease && !beta) || compareVersions(latest, current) <= 0) return null
-        val ext = when (Platform.os) { Os.WINDOWS -> ".msi"; Os.MAC -> ".dmg"; Os.LINUX -> ".deb" }
-        val asset = r.assets.firstOrNull { it.name.endsWith(ext) }
-        return AppUpdate(latest, r.body.orEmpty(), r.htmlUrl, asset?.name, asset?.url)
+        val ext = when (Platform.os) { Os.WINDOWS -> "-setup.exe"; Os.MAC -> ".dmg"; Os.LINUX -> ".deb" }
+        val asset = r.assets.firstOrNull { it.name.lowercase().endsWith(ext) }
+        val zip = r.assets.firstOrNull { it.name.endsWith("-portable-$osName.zip") }
+        return AppUpdate(latest, r.body.orEmpty(), r.htmlUrl, asset?.name, asset?.url, zip?.url)
     }
 
-    /** Downloads the installer and opens it. The caller should exit the app afterwards. */
-    suspend fun install(u: AppUpdate, onProgress: (Progress) -> Unit) {
-        // Portable copies are updated by downloading the new zip, not by running an installer.
-        if (Storage.portableDir() != null) { Platform.openInBrowser(u.pageUrl); return }
-        val url = u.assetUrl ?: run { Platform.openInBrowser(u.pageUrl); return }
+    /**
+     * Updates without an installer when possible: only the changed files are downloaded and swapped in, then the
+     * launcher restarts by itself. Copies installed where the user cannot write (a system-wide .deb, an old MSI in
+     * Program Files) fall back to the installer or the release page.
+     */
+    suspend fun install(u: AppUpdate, onProgress: (Progress) -> Unit): UpdateResult = withContext(Dispatchers.IO) {
+        val root = DeltaUpdate.installRoot()
+        if (root != null && u.zipUrl != null && DeltaUpdate.canUpdateInPlace(root)) {
+            val ok = runCatching { delta(root, u.zipUrl, onProgress) }
+                .onFailure { Log.w("Delta update failed, falling back: $it") }.getOrNull()
+            if (ok != null) return@withContext ok
+        }
+        if (Storage.portableDir() != null) { Platform.openInBrowser(u.pageUrl); return@withContext UpdateResult.OPENED_PAGE }
+        val url = u.assetUrl ?: run { Platform.openInBrowser(u.pageUrl); return@withContext UpdateResult.OPENED_PAGE }
         val file = File(cacheDir, "updates/${u.assetName}")
         onProgress(Progress(tr("アップデートをダウンロード中")))
         downloader.download(DownloadTask(url, file))
         when (Platform.os) {
-            Os.WINDOWS -> ProcessBuilder("msiexec", "/i", file.path).start()
+            Os.WINDOWS -> ProcessBuilder(file.path).start()
             Os.MAC -> ProcessBuilder("open", file.path).start()
             Os.LINUX -> Platform.openFolder(file.parentFile) // installing a .deb needs the user's package manager / sudo
         }
+        UpdateResult.OPENED_INSTALLER
+    }
+
+    private fun delta(root: File, zipUrl: String, onProgress: (Progress) -> Unit): UpdateResult {
+        onProgress(Progress(tr("変更されたファイルを確認中")))
+        val (reader, total) = DeltaUpdate.httpReader(zipUrl)
+        val remote = DeltaUpdate.relative(DeltaUpdate.centralDirectory(reader, total))
+        val plan = DeltaUpdate.plan(root, remote)
+        Log.i("Delta update: ${plan.changed.size} changed, ${plan.removed.size} removed, ${plan.downloadBytes} bytes")
+        val staging = File(root, ".update/files").apply { deleteRecursively(); mkdirs() }
+        val stage = tr("差分をダウンロード中 ({0} 個のファイル)", plan.changed.size)
+        DeltaUpdate.download(reader, total, plan, remote, staging) { done ->
+            onProgress(Progress(stage, (done / 1024).toInt(), (plan.downloadBytes / 1024).toInt().coerceAtLeast(1), done))
+        }
+        onProgress(Progress(tr("アップデートを適用中")))
+        return if (DeltaUpdate.apply(plan, staging)) UpdateResult.RESTARTED_LATER else UpdateResult.RESTART_NOW
     }
 
     companion object {
         const val REPOSITORY = "chi20253032/Minecraft-Launcher-M3E"
         val currentVersion: String get() = System.getProperty("m3e.version") ?: "0.0.0-dev"
+        private val osName get() = when (Platform.os) { Os.WINDOWS -> "windows"; Os.MAC -> "macos"; Os.LINUX -> "linux" }
+
+        /** Starts this app again (after an update applied in place on macOS/Linux). */
+        fun relaunch() {
+            val exe = System.getProperty("jpackage.app-path") ?: return
+            if (Platform.os == Os.MAC) DeltaUpdate.installRoot()?.let { ProcessBuilder("open", "-n", it.path).start(); return }
+            ProcessBuilder(exe).start()
+        }
 
         /** Numeric comparison of dotted versions; a "-suffix" sorts before the plain release. */
         fun compareVersions(a: String, b: String): Int {
