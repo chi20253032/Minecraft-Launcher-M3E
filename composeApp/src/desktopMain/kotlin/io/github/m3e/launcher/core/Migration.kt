@@ -14,7 +14,8 @@ object Migration {
         val root = DeltaUpdate.installRoot() ?: return false
         if (Storage.portableDir() != null || SelfInstall.isInstalledCopy()) return false
         if (System.getProperty("m3e.noMigration") != null) return false
-        return SelfInstall.msiDir()?.canonicalFile == root || !DeltaUpdate.canUpdateInPlace(root)
+        // On Windows every packaged copy outside the setup's install came from the MSI, wherever it was put
+        return Platform.os == Os.WINDOWS || !DeltaUpdate.canUpdateInPlace(root)
     }
 
     /** After the new copy is installed: removes the MSI once this process exits, then starts the new copy. */

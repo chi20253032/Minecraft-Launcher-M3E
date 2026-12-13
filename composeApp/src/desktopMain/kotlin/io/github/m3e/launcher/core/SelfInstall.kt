@@ -31,17 +31,21 @@ object SelfInstall {
     /** True when this copy already runs from where it was installed. */
     fun isInstalledCopy(): Boolean {
         val root = DeltaUpdate.installRoot() ?: return false
-        return installedDir()?.canonicalFile == root || root == defaultDir().canonicalFile
+        // Only the setup's own install counts: an MSI copy must not (it is what gets migrated)
+        return registeredDir()?.canonicalFile == root || root == defaultDir().canonicalFile
     }
 
     /** Where the setup last installed the launcher (Windows registry), if anywhere. */
-    fun installedDir(): File? = runCatching {
+    fun installedDir(): File? = registeredDir() ?: msiDir()
+
+    /** The folder recorded by the M3E setup (Windows registry; the default folder elsewhere). */
+    fun registeredDir(): File? = runCatching {
         if (Platform.os != Os.WINDOWS) return defaultDir().takeIf { exeIn(it).exists() }
         val p = ProcessBuilder("reg", "query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\M3ELauncher", "/v", "InstallLocation")
             .redirectErrorStream(true).start()
         val out = p.inputStream.bufferedReader(Charsets.UTF_8).readText(); p.waitFor()
         out.lines().firstOrNull { "InstallLocation" in it }?.substringAfter("REG_SZ")?.trim()?.let(::File)
-    }.getOrNull() ?: msiDir()
+    }.getOrNull()
 
     /** A copy installed by the old per-user MSI (1.1.0 and earlier): updated in place rather than installed twice. */
     fun msiDir(): File? = if (Platform.os != Os.WINDOWS) null
