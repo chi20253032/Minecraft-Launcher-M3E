@@ -1,16 +1,40 @@
 name: Release
 
-# Push a tag such as v1.0.1 to build installers on all three OSes and publish a GitHub Release.
+# Publishes a GitHub Release with installers for all three OSes when:
+#  - appVersion in gradle.properties changes on main and no tag v<appVersion> exists yet, or
+#  - a tag such as v1.0.1 is pushed.
 # The launcher's updater reads the latest release and installs the asset for the user's OS.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
 
 permissions:
   contents: write
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      release: ${{ steps.v.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: v
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then tag="$GITHUB_REF_NAME"
+          else tag="v$(grep '^appVersion=' gradle.properties | cut -d= -f2)"; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" != "tag" ] && git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "release=false" >> "$GITHUB_OUTPUT"; echo "$tag already released"
+          else echo "release=true" >> "$GITHUB_OUTPUT"; fi
+
   package:
+    needs: version
+    if: needs.version.outputs.release == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -25,7 +49,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Version from tag
         shell: bash
-        run: echo "APP_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+        run: |
+          tag="${{ needs.version.outputs.tag }}"
+          echo "APP_VERSION=${tag#v}" >> "$GITHUB_ENV"
       - name: Test
         run: ./gradlew :composeApp:desktopTest -PappVersion=${{ env.APP_VERSION }}
       - name: Package
@@ -47,7 +73,7 @@ jobs:
             M3ELauncher-*-portable-*.zip
 
   publish:
-    needs: package
+    needs: [version, package]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -56,7 +82,10 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: M3E Launcher ${{ needs.version.outputs.tag }}
           files: dist/*
           generate_release_notes: true
           # Tags such as v1.2.0-beta.1 become pre-releases (the launcher's beta channel)
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(needs.version.outputs.tag, '-') }}
