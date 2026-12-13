@@ -17,6 +17,12 @@ fun main(args: Array<String>) {
     when {
         "--setup" in args -> setupWindow { onExit -> SetupScreen(onExit) }
         "--uninstall" in args -> setupWindow { onExit -> UninstallScreen(onExit) }
+        // Copies from the old MSI / .deb move to the self-managed install once; "あとで" just opens the launcher
+        runCatching { io.github.m3e.launcher.core.Migration.needed() }.getOrDefault(false) -> {
+            var later = false
+            setupWindow { onExit -> SetupScreen({ later = true; onExit() }, migrate = true) }
+            if (later) launcher()
+        }
         else -> launcher()
     }
 }
