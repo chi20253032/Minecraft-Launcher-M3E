@@ -53,8 +53,10 @@ jobs:
           tag="${{ needs.version.outputs.tag }}"
           echo "APP_VERSION=${tag#v}" >> "$GITHUB_ENV"
       - name: Test
+        shell: bash
         run: ./gradlew :composeApp:desktopTest -PappVersion=${{ env.APP_VERSION }}
       - name: Package
+        shell: bash
         run: ./gradlew :composeApp:packageDistributionForCurrentOS :composeApp:createDistributable -PappVersion=${{ env.APP_VERSION }}
       - name: Portable zip
         shell: bash
