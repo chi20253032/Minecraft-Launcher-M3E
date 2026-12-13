@@ -42,7 +42,7 @@ class Updater(private val http: HttpClient, private val downloader: Downloader, 
         }
         val latest = r.tag.removePrefix("v")
         if (r.draft || (r.prerelease && !beta) || compareVersions(latest, current) <= 0) return null
-        val ext = when (Platform.os) { Os.WINDOWS -> "-setup.exe"; Os.MAC -> ".dmg"; Os.LINUX -> ".deb" }
+        val ext = when (Platform.os) { Os.WINDOWS -> "-setup.exe"; Os.MAC -> "-installer-macos.zip"; Os.LINUX -> "-installer-linux.zip" }
         val asset = r.assets.firstOrNull { it.name.lowercase().endsWith(ext) }
         val zip = r.assets.firstOrNull { it.name.endsWith("-portable-$osName.zip") }
         return AppUpdate(latest, r.body.orEmpty(), r.htmlUrl, asset?.name, asset?.url, zip?.url)
@@ -67,8 +67,7 @@ class Updater(private val http: HttpClient, private val downloader: Downloader, 
         downloader.download(DownloadTask(url, file))
         when (Platform.os) {
             Os.WINDOWS -> ProcessBuilder(file.path).start()
-            Os.MAC -> ProcessBuilder("open", file.path).start()
-            Os.LINUX -> Platform.openFolder(file.parentFile) // installing a .deb needs the user's package manager / sudo
+            else -> Platform.openFolder(file.parentFile) // unzip and run: the app installs itself
         }
         UpdateResult.OPENED_INSTALLER
     }

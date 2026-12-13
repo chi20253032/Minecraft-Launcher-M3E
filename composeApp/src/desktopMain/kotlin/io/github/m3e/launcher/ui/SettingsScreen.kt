@@ -101,6 +101,7 @@ fun SettingsScreen(state: AppState) {
         Text(tr("アップデート"), style = MaterialTheme.typography.titleLarge)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Text(tr("現在のバージョン: {0}", io.github.m3e.launcher.core.Updater.currentVersion))
+            InstallKindChip()
             OutlinedButton(onClick = { state.checkForAppUpdate(manual = true) }) { Text(tr("アップデートを確認")) }
         }
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -130,4 +131,18 @@ private fun NumberField(label: String, value: Int, onChange: (Int) -> Unit) {
     var text by remember(value) { mutableStateOf(value.toString()) }
     OutlinedTextField(text, { t -> text = t.filter(Char::isDigit); text.toIntOrNull()?.let(onChange) }, Modifier.width(180.dp),
         label = { Text(label) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+}
+
+/** Shows whether this copy is the new self-installed format or an old package (MSI etc.). */
+@androidx.compose.runtime.Composable
+private fun InstallKindChip() {
+    val kind = androidx.compose.runtime.remember { io.github.m3e.launcher.core.SelfInstall.kind() }
+    androidx.compose.material3.AssistChip(onClick = {}, label = {
+        Text(when (kind) {
+            io.github.m3e.launcher.core.SelfInstall.Kind.NEW -> tr("新形式 (セットアップ版)")
+            io.github.m3e.launcher.core.SelfInstall.Kind.OLD -> tr("旧形式 (MSI など) · 移行してください")
+            io.github.m3e.launcher.core.SelfInstall.Kind.PORTABLE -> tr("ポータブル版")
+            io.github.m3e.launcher.core.SelfInstall.Kind.DEV -> tr("開発版")
+        })
+    })
 }

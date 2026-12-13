@@ -24,7 +24,7 @@ jobs:
         if: runner.os == 'Linux'
         run: ./gradlew detekt
       - name: Package
-        run: ./gradlew :composeApp:packageDistributionForCurrentOS :composeApp:createDistributable
+        run: ./gradlew :composeApp:createDistributable
       - name: M3E setup (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -46,9 +46,6 @@ jobs:
           name: installer-${{ matrix.os }}
           path: |
             m3e-launcher-setup.exe
-            composeApp/build/compose/binaries/main/msi/*.msi
-            composeApp/build/compose/binaries/main/dmg/*.dmg
-            composeApp/build/compose/binaries/main/deb/*.deb
       - uses: actions/upload-artifact@v4
         with:
           name: portable-${{ matrix.os }}
