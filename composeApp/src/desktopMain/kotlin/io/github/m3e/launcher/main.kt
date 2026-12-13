@@ -17,12 +17,13 @@ fun main(args: Array<String>) {
     when {
         "--setup" in args -> setupWindow { onExit -> SetupScreen(onExit) }
         "--uninstall" in args -> setupWindow { onExit -> UninstallScreen(onExit) }
-        // Copies from the old MSI / .deb move to the self-managed install once; "あとで" just opens the launcher
-        runCatching { io.github.m3e.launcher.core.Migration.needed() }.getOrDefault(false) -> {
-            var later = false
-            // "あとで" and the window's × open the launcher; "完了" exits so the old copy can be removed
-            setupWindow(onClose = { later = true }) { onExit -> SetupScreen(onExit, migrate = true, onLater = { later = true; onExit() }) }
-            if (later) launcher()
+        // Old-format copies (MSI / dmg / deb) show only the migration screen, filling a large resizable window
+        runCatching { io.github.m3e.launcher.core.Migration.needed() }.getOrDefault(false) -> application {
+            Window(
+                onCloseRequest = ::exitApplication,
+                title = "M3E Launcher",
+                state = rememberWindowState(placement = androidx.compose.ui.window.WindowPlacement.Maximized),
+            ) { io.github.m3e.launcher.ui.MigrationScreen(::exitApplication) }
         }
         else -> launcher()
     }
