@@ -24,11 +24,15 @@ jobs:
           fetch-depth: 0
       - id: v
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then tag="$GITHUB_REF_NAME"
           else tag="v$(grep '^appVersion=' gradle.properties | cut -d= -f2)"; fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          if [ "$GITHUB_REF_TYPE" != "tag" ] && git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+          # Skip only when that release already exists with its installers
+          has_msi=$(gh release view "$tag" --json assets --jq '[.assets[].name | select(endswith(".msi"))] | length' 2>/dev/null || echo 0)
+          if [ "$GITHUB_REF_TYPE" != "tag" ] && [ "$has_msi" != "0" ]; then
             echo "release=false" >> "$GITHUB_OUTPUT"; echo "$tag already released"
           else echo "release=true" >> "$GITHUB_OUTPUT"; fi
 
@@ -87,7 +91,12 @@ jobs:
           tag_name: ${{ needs.version.outputs.tag }}
           target_commitish: ${{ github.sha }}
           name: M3E Launcher ${{ needs.version.outputs.tag }}
-          files: dist/*
+          # Artifacts keep their folders (composeApp/build/compose/binaries/main/msi/...), so search recursively
+          files: |
+            dist/**/*.msi
+            dist/**/*.dmg
+            dist/**/*.deb
+            dist/**/*-portable-*.zip
           generate_release_notes: true
           # Tags such as v1.2.0-beta.1 become pre-releases (the launcher's beta channel)
           prerelease: ${{ contains(needs.version.outputs.tag, '-') }}
