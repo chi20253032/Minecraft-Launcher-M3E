@@ -32,8 +32,7 @@ private fun setupWindow(content: @androidx.compose.runtime.Composable (() -> Uni
     Window(
         onCloseRequest = ::exitApplication,
         title = "M3E Launcher Setup",
-        state = rememberWindowState(width = 720.dp, height = 520.dp),
-        resizable = false,
+        state = rememberWindowState(width = 760.dp, height = 660.dp),
     ) { content(::exitApplication) }
 }
 

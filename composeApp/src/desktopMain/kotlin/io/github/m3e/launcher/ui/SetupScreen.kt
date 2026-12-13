@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -163,8 +165,15 @@ fun UninstallScreen(onExit: () -> Unit) = LauncherTheme(seed = SetupSeed) {
 
 @Composable
 private fun SetupFrame(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String, content: @Composable () -> Unit) {
+    // Scrolls when the window is small or Windows display scaling is large, so the buttons are always reachable
+    val scroll = androidx.compose.foundation.rememberScrollState()
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.padding(32.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+      Box(Modifier.fillMaxSize()) {
+        androidx.compose.foundation.VerticalScrollbar(
+            androidx.compose.foundation.rememberScrollbarAdapter(scroll),
+            Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+        )
+        Column(Modifier.verticalScroll(scroll).padding(horizontal = 28.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(64.dp)) {
                     Box(contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer) }
@@ -175,9 +184,10 @@ private fun SetupFrame(icon: androidx.compose.ui.graphics.vector.ImageVector, ti
                 }
             }
             Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
-                Box(Modifier.padding(24.dp)) { content() }
+                Box(Modifier.padding(20.dp)) { content() }
             }
         }
+      }
     }
 }
 
