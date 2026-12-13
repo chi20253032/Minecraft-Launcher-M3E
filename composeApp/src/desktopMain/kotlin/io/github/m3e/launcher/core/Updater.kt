@@ -29,23 +29,34 @@ class Updater(private val http: HttpClient, private val downloader: Downloader, 
     )
     @Serializable private data class Asset(val name: String, @SerialName("browser_download_url") val url: String)
 
-    /** @param beta also offer pre-releases (the beta channel). */
-    suspend fun check(current: String = currentVersion, beta: Boolean = false): AppUpdate? {
-        val r = if (beta) {
-            val res = http.get("https://api.github.com/repos/$REPOSITORY/releases?per_page=10") { header("Accept", "application/vnd.github+json") }
-            if (!res.status.isSuccess()) return null
-            res.body<List<Release>>().filter { !it.draft }.maxWithOrNull { a, b -> compareVersions(a.tag.removePrefix("v"), b.tag.removePrefix("v")) } ?: return null
-        } else {
-            val res = http.get("https://api.github.com/repos/$REPOSITORY/releases/latest") { header("Accept", "application/vnd.github+json") }
-            if (!res.status.isSuccess()) return null // no releases yet, private repository, or offline
-            res.body<Release>()
-        }
+    /**
+     * Finds the newest release this copy can actually install. Old-format copies (MSI / dmg / deb) can only take a
+     * package of the same kind, so when the newest release has none they are offered the newest release that does.
+     * @param beta also offer pre-releases (the beta channel).
+     */
+    suspend fun check(current: String = currentVersion, beta: Boolean = false, oldFormat: Boolean = isOldFormat()): AppUpdate? {
+        val res = http.get("https://api.github.com/repos/$REPOSITORY/releases?per_page=50") { header("Accept", "application/vnd.github+json") }
+        if (!res.status.isSuccess()) return null // no releases yet, private repository, or offline
+        return pick(res.body<List<Release>>(), current, beta, oldFormat)
+    }
+
+    private fun pick(releases: List<Release>, current: String, beta: Boolean, oldFormat: Boolean): AppUpdate? =
+        releases.filter { !it.draft && (beta || !it.prerelease) && compareVersions(it.tag.removePrefix("v"), current) > 0 }
+            .sortedWith { a, b -> compareVersions(b.tag.removePrefix("v"), a.tag.removePrefix("v")) }
+            .firstNotNullOfOrNull { r -> toUpdate(r, oldFormat) }
+
+    @Suppress("ReturnCount")
+    private fun toUpdate(r: Release, oldFormat: Boolean): AppUpdate? {
+        fun find(suffix: String) = r.assets.firstOrNull { it.name.lowercase().endsWith(suffix) }
         val latest = r.tag.removePrefix("v")
-        if (r.draft || (r.prerelease && !beta) || compareVersions(latest, current) <= 0) return null
-        val ext = when (Platform.os) { Os.WINDOWS -> "-setup.exe"; Os.MAC -> "-installer-macos.zip"; Os.LINUX -> "-installer-linux.zip" }
-        val asset = r.assets.firstOrNull { it.name.lowercase().endsWith(ext) }
-        val zip = r.assets.firstOrNull { it.name.endsWith("-portable-$osName.zip") }
-        return AppUpdate(latest, r.body.orEmpty(), r.htmlUrl, asset?.name, asset?.url, zip?.url)
+        if (oldFormat) {
+            val pkg = find(when (Platform.os) { Os.WINDOWS -> ".msi"; Os.MAC -> ".dmg"; Os.LINUX -> ".deb" }) ?: return null
+            return AppUpdate(latest, r.body.orEmpty(), r.htmlUrl, pkg.name, pkg.url)
+        }
+        val installer = find(when (Platform.os) { Os.WINDOWS -> "-setup.exe"; Os.MAC -> "-installer-macos.zip"; Os.LINUX -> "-installer-linux.zip" })
+        val zip = find("-portable-$osName.zip")
+        if (installer == null && zip == null) return null
+        return AppUpdate(latest, r.body.orEmpty(), r.htmlUrl, installer?.name, installer?.url, zip?.url)
     }
 
     /**
@@ -66,8 +77,9 @@ class Updater(private val http: HttpClient, private val downloader: Downloader, 
         onProgress(Progress(tr("アップデートをダウンロード中")))
         downloader.download(DownloadTask(url, file))
         when (Platform.os) {
-            Os.WINDOWS -> ProcessBuilder(file.path).start()
-            else -> Platform.openFolder(file.parentFile) // unzip and run: the app installs itself
+            Os.WINDOWS -> if (file.name.endsWith(".msi")) ProcessBuilder("msiexec", "/i", file.path).start() else ProcessBuilder(file.path).start()
+            Os.MAC -> if (file.name.endsWith(".dmg")) ProcessBuilder("open", file.path).start() else Platform.openFolder(file.parentFile)
+            Os.LINUX -> Platform.openFolder(file.parentFile) // unzip and run (or install the .deb with the package manager)
         }
         UpdateResult.OPENED_INSTALLER
     }
@@ -90,6 +102,9 @@ class Updater(private val http: HttpClient, private val downloader: Downloader, 
     companion object {
         const val REPOSITORY = "chi20253032/Minecraft-Launcher-M3E"
         val currentVersion: String get() = System.getProperty("m3e.version") ?: "0.0.0-dev"
+        /** An MSI / dmg / deb copy that has not moved to the self-installed format. */
+        fun isOldFormat(): Boolean = runCatching { SelfInstall.kind() == SelfInstall.Kind.OLD }.getOrDefault(false)
+
         private val osName get() = when (Platform.os) { Os.WINDOWS -> "windows"; Os.MAC -> "macos"; Os.LINUX -> "linux" }
 
         /** Starts this app again (after an update applied in place on macOS/Linux). */
