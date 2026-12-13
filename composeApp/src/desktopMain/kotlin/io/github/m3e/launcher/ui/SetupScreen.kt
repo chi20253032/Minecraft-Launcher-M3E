@@ -62,7 +62,7 @@ private sealed interface Step {
 /** The M3E setup wizard, shown when the launcher is started with --setup (by the Windows setup .exe). */
 @Composable
 @Suppress("CyclomaticComplexMethod")
-fun SetupScreen(onExit: () -> Unit, migrate: Boolean = false) = LauncherTheme(seed = SetupSeed) {
+fun SetupScreen(onExit: () -> Unit, migrate: Boolean = false, onLater: () -> Unit = onExit) = LauncherTheme(seed = SetupSeed) {
     val scope = rememberCoroutineScope()
     var step by remember { mutableStateOf<Step>(Step.Options) }
     var dir by remember { mutableStateOf((if (migrate) SelfInstall.defaultDir() else SelfInstall.installedDir() ?: SelfInstall.defaultDir()).path) }
@@ -89,7 +89,7 @@ fun SetupScreen(onExit: () -> Unit, migrate: Boolean = false) = LauncherTheme(se
                         CheckRow(tr("スタートメニューに追加"), startMenu) { startMenu = it }
                         CheckRow(tr("完了後に起動する"), launchAfter) { launchAfter = it }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = onExit) { Text(if (migrate) tr("あとで") else tr("キャンセル")) }
+                            TextButton(onClick = onLater) { Text(if (migrate) tr("あとで") else tr("キャンセル")) }
                             Spacer(Modifier.width(8.dp))
                             Button(onClick = {
                                 step = Step.Working
@@ -127,7 +127,7 @@ fun SetupScreen(onExit: () -> Unit, migrate: Boolean = false) = LauncherTheme(se
                         Text(tr("インストールに失敗しました"), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.error)
                         Text(s.message)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = onExit) { Text(tr("閉じる")) }
+                            TextButton(onClick = onLater) { Text(tr("閉じる")) }
                             Button(onClick = { step = Step.Options }) { Text(tr("戻る")) }
                         }
                     }

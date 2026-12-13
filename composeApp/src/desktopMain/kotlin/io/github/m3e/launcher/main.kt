@@ -20,7 +20,8 @@ fun main(args: Array<String>) {
         // Copies from the old MSI / .deb move to the self-managed install once; "あとで" just opens the launcher
         runCatching { io.github.m3e.launcher.core.Migration.needed() }.getOrDefault(false) -> {
             var later = false
-            setupWindow { onExit -> SetupScreen({ later = true; onExit() }, migrate = true) }
+            // "あとで" and the window's × open the launcher; "完了" exits so the old copy can be removed
+            setupWindow(onClose = { later = true }) { onExit -> SetupScreen(onExit, migrate = true, onLater = { later = true; onExit() }) }
             if (later) launcher()
         }
         else -> launcher()
@@ -28,9 +29,9 @@ fun main(args: Array<String>) {
 }
 
 /** A small fixed-size window for the M3E setup / uninstaller. */
-private fun setupWindow(content: @androidx.compose.runtime.Composable (() -> Unit) -> Unit) = application {
+private fun setupWindow(onClose: () -> Unit = {}, content: @androidx.compose.runtime.Composable (() -> Unit) -> Unit) = application {
     Window(
-        onCloseRequest = ::exitApplication,
+        onCloseRequest = { onClose(); exitApplication() },
         title = "M3E Launcher Setup",
         state = rememberWindowState(width = 760.dp, height = 660.dp),
     ) { content(::exitApplication) }
