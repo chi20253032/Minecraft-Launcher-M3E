@@ -52,13 +52,20 @@ object SelfInstall {
     /** Where the setup last installed the launcher (Windows registry), if anywhere. */
     fun installedDir(): File? = registeredDir()?.takeIf { exeIn(it).isFile }
 
+    /** A text value from an exported .reg file, where \ and " are written as \\ and \". */
+    internal fun regValue(reg: String, name: String): String? = reg.lines().firstOrNull { it.startsWith("\"$name\"=\"") }
+        ?.substringAfter("=\"")?.trim()?.removeSuffix("\"")?.replace(Regex("""\\(.)"""), "$1")
+
     /** The folder recorded by the M3E setup (Windows registry; the default folder elsewhere). */
     fun registeredDir(): File? = runCatching {
         if (Platform.os != Os.WINDOWS) return defaultDir().takeIf { exeIn(it).exists() }
-        val p = ProcessBuilder("reg", "query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\M3ELauncher", "/v", "InstallLocation")
-            .redirectErrorStream(true).start()
-        val out = p.inputStream.bufferedReader(Charsets.UTF_8).readText(); p.waitFor()
-        out.lines().firstOrNull { "InstallLocation" in it }?.substringAfter("REG_SZ")?.trim()?.let(::File)
+        // "reg query" prints in the console's code page, which mangles e.g. a Japanese user name. An export is always UTF-16.
+        val f = File.createTempFile("m3e-", ".reg")
+        try {
+            ProcessBuilder("reg", "export", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\M3ELauncher", f.path, "/y")
+                .redirectErrorStream(true).start().let { it.inputStream.readBytes(); it.waitFor() }
+            regValue(f.readText(Charsets.UTF_16), "InstallLocation")?.let(::File)
+        } finally { f.delete() }
     }.getOrNull()
 
     /** The folder of a copy installed by the old per-user MSI. */

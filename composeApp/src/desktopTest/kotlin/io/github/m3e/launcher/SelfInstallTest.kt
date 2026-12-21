@@ -52,4 +52,11 @@ class SelfInstallTest {
         assertEquals("world", File(original, "level.dat").readText())
         tmp.deleteRecursively()
     }
+
+    @Test fun readsTheInstallFolderFromARegistryExport() {
+        val reg = "Windows Registry Editor Version 5.00\r\n\r\n[HKEY_CURRENT_USER\\Software]\r\n\"DisplayName\"=\"M3E Launcher\"\r\n" +
+            "\"InstallLocation\"=\"C:\\\\Users\\\\太郎\\\\M3E Launcher\"\r\n"
+        assertEquals("C:\\Users\\太郎\\M3E Launcher", SelfInstall.regValue(reg, "InstallLocation"))
+        assertEquals(null, SelfInstall.regValue("", "InstallLocation"))
+    }
 }
