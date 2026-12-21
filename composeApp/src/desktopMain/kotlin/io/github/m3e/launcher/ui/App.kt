@@ -1,7 +1,6 @@
 package io.github.m3e.launcher.ui
 
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import io.github.m3e.launcher.i18n.tr
 
@@ -22,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
@@ -53,6 +53,7 @@ private val navItems = listOf(
     NavItem(Destination.DISCOVER, "Modを探す", Icons.Outlined.Explore),
     NavItem(Destination.IMPORT, "引き継ぎ", Icons.Outlined.MoveDown),
     NavItem(Destination.ACCOUNTS, "アカウント", Icons.Outlined.AccountCircle),
+    NavItem(Destination.RECORDS, "プレイ記録", Icons.Outlined.BarChart),
     NavItem(Destination.SETTINGS, "設定", Icons.Outlined.Settings),
 )
 
@@ -102,6 +103,7 @@ fun App(state: AppState) {
                                             Destination.IMPORT -> ImportScreen(state)
                                             Destination.ACCOUNTS -> AccountsScreen(state)
                                             Destination.SETTINGS -> SettingsScreen(state)
+                                            Destination.RECORDS -> RecordsScreen(state)
                                         }
                                     }
                                 }
@@ -143,38 +145,8 @@ private fun ErrorDialogs(state: AppState) {
             },
         )
     }
-    state.crashDialog?.let { (inst, found) ->
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { state.crashDialog = null },
-            icon = { Icon(androidx.compose.material.icons.Icons.Rounded.BugReport, null) },
-            title = { Text(if (state.precheckTitle) tr("「{0}」に足りない Mod があります", inst.name) else tr("「{0}」がクラッシュしました", inst.name)) },
-            text = {
-                androidx.compose.foundation.layout.Column(Modifier.heightIn(max = 400.dp).androidx_verticalScroll(), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
-                    found.forEach { d ->
-                        androidx.compose.material3.OutlinedCard {
-                            androidx.compose.foundation.layout.Column(Modifier.padding(16.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
-                                Text(d.title, style = MaterialTheme.typography.titleMedium)
-                                if (d.detail.isNotBlank()) Text(d.detail, style = MaterialTheme.typography.bodySmall)
-                                d.fix?.let { fix ->
-                                    androidx.compose.material3.FilledTonalButton({ state.applyFix(inst, fix) }) { Text(fixLabel(fix)) }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = { androidx.compose.material3.TextButton({ state.crashDialog = null }) { Text(tr("閉じる")) } },
-        )
-    }
-}
-
-private fun fixLabel(f: io.github.m3e.launcher.core.CrashFix) = when (f) {
-    is io.github.m3e.launcher.core.CrashFix.InstallMod -> tr("「{0}」を追加", f.modId)
-    io.github.m3e.launcher.core.CrashFix.MoreMemory -> tr("メモリを増やす")
-    io.github.m3e.launcher.core.CrashFix.UseRecommendedJava -> tr("Java を自動に戻す")
-    io.github.m3e.launcher.core.CrashFix.OpenModsFolder -> tr("mods フォルダを開く")
-    io.github.m3e.launcher.core.CrashFix.Repair -> tr("ファイルを修復")
-    io.github.m3e.launcher.core.CrashFix.LaunchAnyway -> tr("このまま起動")
+    state.crashDialog?.let { (inst, found) -> CrashDialog(state, inst, found) }
+    ModSearchDialog(state)
 }
 
 @Composable

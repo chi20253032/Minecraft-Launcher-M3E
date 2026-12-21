@@ -62,34 +62,35 @@ private sealed interface Step {
 /** The M3E setup wizard, shown when the launcher is started with --setup (by the Windows setup .exe). */
 @Composable
 @Suppress("CyclomaticComplexMethod")
-fun SetupScreen(onExit: () -> Unit, migrate: Boolean = false, onLater: () -> Unit = onExit) = LauncherTheme(seed = SetupSeed) {
+fun SetupScreen(onExit: () -> Unit) = LauncherTheme(seed = SetupSeed) {
     val scope = rememberCoroutineScope()
     var step by remember { mutableStateOf<Step>(Step.Options) }
-    var dir by remember { mutableStateOf((if (migrate) SelfInstall.defaultDir() else SelfInstall.installedDir() ?: SelfInstall.defaultDir()).path) }
+    var dir by remember { mutableStateOf((SelfInstall.installedDir() ?: SelfInstall.defaultDir()).path) }
     var desktop by remember { mutableStateOf(true) }
     var startMenu by remember { mutableStateOf(true) }
     var launchAfter by remember { mutableStateOf(true) }
     var progress by remember { mutableFloatStateOf(0f) }
-    val upgrading = remember { !migrate && SelfInstall.installedDir() != null }
+    val upgrading = remember { SelfInstall.installedDir() != null }
 
     SetupFrame(icon = Icons.Default.SportsEsports, title = "M3E Launcher", subtitle = tr("セットアップ") + " · " + Updater.currentVersion) {
         AnimatedContent(step, label = "setup") { s ->
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 when (s) {
                     Step.Options -> {
-                        if (migrate) Text(tr("インストール方式を新しい形式に移行します。データはそのまま残ります。"))
-                        else Text(if (upgrading) tr("インストール済みの M3E Launcher を新しいバージョンに更新します。") else tr("M3E Launcher をこのパソコンにインストールします。管理者権限は不要です。"))
+                        Text(if (upgrading) tr("インストール済みの M3E Launcher を新しいバージョンに更新します。") else tr("M3E Launcher をこのパソコンにインストールします。管理者権限は不要です。"))
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(dir, { dir = it }, label = { Text(tr("インストール先")) }, singleLine = true, modifier = Modifier.weight(1f))
                             FilledTonalButton(onClick = { pickDirectory(tr("インストール先")) ?.let { dir = File(it, SelfInstall.APP_NAME).path } }) {
                                 Icon(Icons.Default.Folder, null); Spacer(Modifier.width(6.dp)); Text(tr("参照"))
                             }
                         }
+                        val target = remember(dir) { runCatching { SelfInstall.targetFor(File(dir)).path }.getOrDefault(dir) }
+                        if (target != File(dir).absolutePath) Text(tr("ほかのファイルがあるため、{0} にインストールします", target), style = MaterialTheme.typography.bodySmall)
                         CheckRow(tr("デスクトップにショートカットを作成"), desktop) { desktop = it }
                         CheckRow(tr("スタートメニューに追加"), startMenu) { startMenu = it }
                         CheckRow(tr("完了後に起動する"), launchAfter) { launchAfter = it }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = onLater) { Text(if (migrate) tr("あとで") else tr("キャンセル")) }
+                            TextButton(onClick = onExit) { Text(tr("キャンセル")) }
                             Spacer(Modifier.width(8.dp))
                             Button(onClick = {
                                 step = Step.Working
@@ -97,9 +98,9 @@ fun SetupScreen(onExit: () -> Unit, migrate: Boolean = false, onLater: () -> Uni
                                     val r = withContext(Dispatchers.IO) {
                                         runCatching { SelfInstall.install(SelfInstall.Options(File(dir), desktop, startMenu)) { d, t -> progress = d.toFloat() / t } }
                                     }
-                                    step = r.fold({ Step.Done }, { Step.Failed(it.message ?: it.toString()) })
+                                    step = r.fold({ dir = it.path; Step.Done }, { Step.Failed(it.message ?: it.toString()) })
                                 }
-                            }, enabled = dir.isNotBlank()) { Text(if (migrate) tr("移行する") else if (upgrading) tr("更新") else tr("インストール")) }
+                            }, enabled = dir.isNotBlank()) { Text(if (upgrading) tr("更新") else tr("インストール")) }
                         }
                     }
                     Step.Working -> {
@@ -113,11 +114,11 @@ fun SetupScreen(onExit: () -> Unit, migrate: Boolean = false, onLater: () -> Uni
                             Text(tr("インストールが完了しました"), style = MaterialTheme.typography.titleLarge)
                         }
                         Text(tr("今後のアップデートは、変更されたファイルだけを自動で入れ替えます。"))
-                        if (migrate && io.github.m3e.launcher.core.Platform.os == io.github.m3e.launcher.core.Os.WINDOWS) Text(tr("「完了」を押すと古いバージョンを自動で削除し、新しいほうを起動します。"))
-                        if (migrate && io.github.m3e.launcher.core.Platform.os == io.github.m3e.launcher.core.Os.LINUX) Text(tr("古い .deb 版は不要です。sudo apt remove m3e-launcher で削除できます。"))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             Button(onClick = {
-                                if (migrate) io.github.m3e.launcher.core.Migration.finish(File(dir))
+                                // an old MSI copy is removed once this window has closed
+                                val options = SelfInstall.Options(File(dir), desktop, startMenu)
+                                if (SelfInstall.msiDir() != null) io.github.m3e.launcher.core.Migration.finish(File(dir), launchAfter, options)
                                 else if (launchAfter) SelfInstall.launch(File(dir))
                                 onExit()
                             }) { Text(tr("完了")) }
@@ -127,7 +128,7 @@ fun SetupScreen(onExit: () -> Unit, migrate: Boolean = false, onLater: () -> Uni
                         Text(tr("インストールに失敗しました"), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.error)
                         Text(s.message)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = onLater) { Text(tr("閉じる")) }
+                            TextButton(onClick = onExit) { Text(tr("閉じる")) }
                             Button(onClick = { step = Step.Options }) { Text(tr("戻る")) }
                         }
                     }

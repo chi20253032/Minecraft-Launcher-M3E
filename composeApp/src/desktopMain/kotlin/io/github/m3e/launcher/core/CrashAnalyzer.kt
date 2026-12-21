@@ -10,6 +10,8 @@ sealed interface CrashFix {
     data object UseRecommendedJava : CrashFix
     data object OpenModsFolder : CrashFix
     data object Repair : CrashFix
+    /** Go back to the mods of the newest snapshot that differs from now. */
+    data object RollbackMods : CrashFix
     /** Skip the pre-launch dependency check once. */
     data object LaunchAnyway : CrashFix
 }

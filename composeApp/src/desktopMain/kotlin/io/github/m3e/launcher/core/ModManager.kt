@@ -177,6 +177,15 @@ class ModManager(
         out
     }
 
+    /** Newest snapshot with other mods than now; not the state someone already went back from. */
+    fun previousSnapshot(inst: Instance): File? {
+        val now = File(storage.gameDir(inst), "mods").listFiles().orEmpty().filter { it.isFile }.map { it.name }.toSet()
+        return snapshots(inst).filterNot { it.name.endsWith("before rollback.zip") }.firstOrNull { snap ->
+            runCatching { java.util.zip.ZipFile(snap).use { z -> z.entries().asSequence().filter { it.name.startsWith("mods/") }.map { it.name.removePrefix("mods/") }.toSet() } }
+                .getOrDefault(now) != now
+        }
+    }
+
     /** Replaces mods/ with the snapshot's contents. The current state is snapshotted first. */
     fun rollback(inst: Instance, snap: File) {
         snapshot(inst, "before rollback")

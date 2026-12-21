@@ -1,6 +1,10 @@
 package io.github.m3e.launcher.core
 
+import io.github.m3e.launcher.i18n.tr
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
 
 /**
  * The launcher installs and uninstalls itself (the "M3E setup"), so no MSI/WiX wizard is involved.
@@ -46,55 +50,121 @@ object SelfInstall {
     }
 
     /** Where the setup last installed the launcher (Windows registry), if anywhere. */
-    fun installedDir(): File? = registeredDir() ?: msiDir()
+    fun installedDir(): File? = registeredDir()?.takeIf { exeIn(it).isFile }
+
+    /** A text value from an exported .reg file, where \ and " are written as \\ and \". */
+    internal fun regValue(reg: String, name: String): String? = reg.lines().firstOrNull { it.startsWith("\"$name\"=\"") }
+        ?.substringAfter("=\"")?.trim()?.removeSuffix("\"")?.replace(Regex("""\\(.)"""), "$1")
 
     /** The folder recorded by the M3E setup (Windows registry; the default folder elsewhere). */
     fun registeredDir(): File? = runCatching {
         if (Platform.os != Os.WINDOWS) return defaultDir().takeIf { exeIn(it).exists() }
-        val p = ProcessBuilder("reg", "query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\M3ELauncher", "/v", "InstallLocation")
-            .redirectErrorStream(true).start()
-        val out = p.inputStream.bufferedReader(Charsets.UTF_8).readText(); p.waitFor()
-        out.lines().firstOrNull { "InstallLocation" in it }?.substringAfter("REG_SZ")?.trim()?.let(::File)
+        // "reg query" prints in the console's code page, which mangles e.g. a Japanese user name. An export is always UTF-16.
+        val f = File.createTempFile("m3e-", ".reg")
+        try {
+            ProcessBuilder("reg", "export", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\M3ELauncher", f.path, "/y")
+                .redirectErrorStream(true).start().let { it.inputStream.readBytes(); it.waitFor() }
+            regValue(f.readText(Charsets.UTF_16), "InstallLocation")?.let(::File)
+        } finally { f.delete() }
     }.getOrNull()
 
-    /** A copy installed by the old per-user MSI (1.1.0 and earlier): updated in place rather than installed twice. */
+    /** The folder of a copy installed by the old per-user MSI. */
     fun msiDir(): File? = if (Platform.os != Os.WINDOWS) null
     else System.getenv("LOCALAPPDATA")?.let { File(it, APP_NAME) }?.takeIf { exeIn(it).isFile }
 
-    /** Copies the app and creates shortcuts. [onProgress] gets (done, total) file counts. */
-    fun install(o: Options, onProgress: (Int, Int) -> Unit) {
+    /** Top-level names that belong to the app. Nothing else in an install folder is ever deleted. */
+    private val OWNED: List<String> get() = when (Platform.os) {
+        Os.WINDOWS -> listOf("app", "runtime", "$APP_NAME.exe", "$APP_NAME.ico")
+        Os.MAC -> listOf("Contents")
+        Os.LINUX -> listOf("bin", "lib")
+    } + ".update"
+
+    /**
+     * The folder that will really be used for a chosen one. A folder that already holds other things (D:\\Games)
+     * gets its own subfolder, so the app never shares a folder with the user's files.
+     */
+    fun targetFor(chosen: File): File {
+        val dir = chosen.absoluteFile
+        val free = !dir.exists() || dir.isDirectory && dir.list().isNullOrEmpty() || exeIn(dir).isFile
+        return if (free) dir else File(dir, if (Platform.os == Os.MAC) "$APP_NAME.app" else APP_NAME)
+    }
+
+    /** Copies the app and creates shortcuts. [onProgress] gets (done, total) file counts. Returns the folder used. */
+    fun install(o: Options, onProgress: (Int, Int) -> Unit): File {
         val src = DeltaUpdate.installRoot() ?: error("Not running from a packaged app")
-        val dir = o.dir.absoluteFile
+        // The old MSI's folder is not reused: removing the MSI afterwards would delete the new files with it
+        val dir = targetFor(if (msiDir()?.canonicalFile == o.dir.canonicalFile) defaultDir() else o.dir)
         require(src.canonicalFile != dir.canonicalFile) { "Already installed here" }
-        val files = src.walkTopDown().filter { it.isFile && it.name != "portable.txt" }.toList()
-        // Replace an older install's app files, but keep anything else in the folder
-        listOf("app", "runtime", "Contents", "bin", "lib").forEach { File(dir, it).deleteRecursively() }
-        files.forEachIndexed { i, f ->
-            val t = File(dir, f.relativeTo(src).path)
-            t.parentFile.mkdirs()
-            f.copyTo(t, overwrite = true)
-            if (f.canExecute()) t.setExecutable(true)
-            onProgress(i + 1, files.size)
+        require(OWNED.none { File(dir, it).exists() } || exeIn(dir).isFile) { tr("インストール先に別のファイルがあります: {0}", dir.path) }
+        try { copyApp(src, dir, onProgress) } finally {
+            File(dir, ".update").deleteTree()
+            if (dir.list()?.isEmpty() == true) dir.delete()
         }
         when (Platform.os) {
-            // the MSI already owns the shortcuts and the Installed apps entry of its folder
-            Os.WINDOWS -> if (msiDir()?.canonicalFile != dir.canonicalFile) registerWindows(dir, o)
+            Os.WINDOWS -> registerWindows(dir, o)
             Os.LINUX -> if (o.startMenu) linuxDesktopEntry(dir)
             Os.MAC -> Unit // ~/Applications already shows up in Launchpad
         }
+        return dir
     }
 
-    private fun q(s: String) = "'" + s.replace("'", "''") + "'"
+    /** Copies next to the target first and then swaps, so a full disk or a running launcher cannot leave half an install. */
+    internal fun copyApp(src: File, dir: File, onProgress: (Int, Int) -> Unit) {
+        val work = File(dir, ".update").apply { deleteTree() }
+        val fresh = File(work, "files")
+        val old = File(work, "old").apply { mkdirs() }
+        val files = Files.walk(src.toPath()).use { w -> w.filter { !Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) }.toList() }
+            .map { it.toFile() }.filter { it.relativeTo(src).path.substringBefore(File.separatorChar).let { top -> top in OWNED && top != ".update" } }
+        files.forEachIndexed { i, f ->
+            val t = File(fresh, f.relativeTo(src).path)
+            t.parentFile.mkdirs()
+            Files.copy(f.toPath(), t.toPath(), LinkOption.NOFOLLOW_LINKS, StandardCopyOption.COPY_ATTRIBUTES)
+            onProgress(i + 1, files.size)
+        }
+        val undo = ArrayDeque<() -> Unit>()
+        fun move(from: File, to: File) {
+            Files.move(from.toPath(), to.toPath())
+            undo.addFirst { Files.move(to.toPath(), from.toPath()) }
+        }
+        try {
+            OWNED.filter { it != ".update" }.forEach { name ->
+                if (File(dir, name).exists()) move(File(dir, name), File(old, name))
+                if (File(fresh, name).exists()) move(File(fresh, name), File(dir, name))
+            }
+        } catch (e: java.io.IOException) {
+            undo.forEach { runCatching(it) }
+            throw java.io.IOException(tr("ファイルを入れ替えられませんでした。ランチャーを閉じてからやり直してください ({0})", e.message), e)
+        }
+    }
+
+    private fun q(s: String) = Windows.quote(s)
+
+    /** In-place updates change the version, so the "Installed apps" entry is corrected at the next start. */
+    fun refreshRegistration() {
+        if (Platform.os != Os.WINDOWS || kind() != Kind.NEW || registeredDir() == null) return
+        ProcessBuilder("reg", "add", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\M3ELauncher",
+            "/v", "DisplayVersion", "/t", "REG_SZ", "/d", Updater.currentVersion, "/f").redirectErrorStream(true).start()
+            .let { it.inputStream.readBytes(); it.waitFor() }
+    }
+
+    /** PowerShell lines that create the shortcuts to the copy in [dir]. */
+    internal fun shortcutScript(dir: File, o: Options): String = buildString {
+        val exe = exeIn(dir).path
+        val ico = File(dir, "$APP_NAME.ico").takeIf { it.exists() }?.path ?: exe
+        appendLine("\$ws = New-Object -ComObject WScript.Shell")
+        appendLine("function Link(\$path) {")
+        appendLine("  \$l = \$ws.CreateShortcut(\$path); \$l.TargetPath = ${q(exe)}; \$l.WorkingDirectory = ${q(dir.path)}; \$l.IconLocation = ${q(ico)}; \$l.Save()")
+        appendLine("}")
+        if (o.startMenu) appendLine("Link (Join-Path ([Environment]::GetFolderPath('Programs')) '$APP_NAME.lnk')")
+        if (o.desktopShortcut) appendLine("Link (Join-Path ([Environment]::GetFolderPath('Desktop')) '$APP_NAME.lnk')")
+    }
 
     private fun registerWindows(dir: File, o: Options) {
         val exe = exeIn(dir).path
         val ico = File(dir, "$APP_NAME.ico").takeIf { it.exists() }?.path ?: exe
         val size = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } / 1024
         val script = buildString {
-            appendLine("\$ws = New-Object -ComObject WScript.Shell")
-            appendLine("function Link(\$path) { \$l = \$ws.CreateShortcut(\$path); \$l.TargetPath = ${q(exe)}; \$l.WorkingDirectory = ${q(dir.path)}; \$l.IconLocation = ${q(ico)}; \$l.Save() }")
-            if (o.startMenu) appendLine("Link (Join-Path ([Environment]::GetFolderPath('Programs')) '$APP_NAME.lnk')")
-            if (o.desktopShortcut) appendLine("Link (Join-Path ([Environment]::GetFolderPath('Desktop')) '$APP_NAME.lnk')")
+            append(shortcutScript(dir, o))
             appendLine("New-Item -Path ${q(UNINSTALL_KEY)} -Force | Out-Null")
             fun prop(name: String, value: String) = appendLine("Set-ItemProperty -Path ${q(UNINSTALL_KEY)} -Name '$name' -Value ${q(value)}")
             prop("DisplayName", APP_NAME)
@@ -119,7 +189,10 @@ object SelfInstall {
         )
     }
 
-    /** Removes shortcuts and the registry entry, then deletes the app folder once this process has exited. */
+    /**
+     * Removes shortcuts and the registry entry, then deletes the app's own files once this process has exited.
+     * The folder itself goes only when nothing else is left in it.
+     */
     fun uninstall(deleteData: Boolean, dataDir: File) {
         val dir = DeltaUpdate.installRoot() ?: return
         when (Platform.os) {
@@ -135,21 +208,28 @@ object SelfInstall {
                 val text = buildString {
                     appendLine("Wait-Process -Id ${ProcessHandle.current().pid()} -ErrorAction SilentlyContinue")
                     appendLine("Start-Sleep -Milliseconds 500")
-                    appendLine("for (\$i = 0; \$i -lt 20 -and (Test-Path -LiteralPath ${q(dir.path)}); \$i++) {")
-                    appendLine("  Remove-Item -LiteralPath ${q(dir.path)} -Recurse -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500")
+                    appendLine("\$own = @(${OWNED.joinToString(",") { q(File(dir, it).path) }})")
+                    appendLine("for (\$i = 0; \$i -lt 20 -and (\$own | Where-Object { Test-Path -LiteralPath \$_ }); \$i++) {")
+                    appendLine("  \$own | ForEach-Object { Remove-Item -LiteralPath \$_ -Recurse -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 500")
                     appendLine("}")
+                    appendLine("if (-not (Get-ChildItem -LiteralPath ${q(dir.path)} -Force)) { Remove-Item -LiteralPath ${q(dir.path)} -Force }")
                     if (deleteData) appendLine("Remove-Item -LiteralPath ${q(dataDir.path)} -Recurse -Force -ErrorAction SilentlyContinue")
                     appendLine("Remove-Item -LiteralPath \$MyInvocation.MyCommand.Path -Force")
                 }
-                f.writeBytes(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + text.toByteArray(Charsets.UTF_8))
+                Windows.writeScript(f, text)
                 Windows.runHidden("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", f.path)
             }
             else -> { // files can be deleted while running here
                 File(Platform.dataHome, "applications/m3e-launcher.desktop").delete()
-                dir.deleteRecursively()
-                if (deleteData) dataDir.deleteRecursively()
+                deleteOwned(dir)
+                if (deleteData) dataDir.deleteTree()
             }
         }
+    }
+
+    internal fun deleteOwned(dir: File) {
+        OWNED.forEach { File(dir, it).deleteTree() }
+        if (dir.list().isNullOrEmpty()) dir.delete()
     }
 
     fun launch(dir: File) {

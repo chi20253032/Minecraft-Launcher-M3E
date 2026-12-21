@@ -23,7 +23,7 @@ static class SetupStub
     const string Magic = "M3ESETUP";
 
     [STAThread]
-    static int Main()
+    static int Main(string[] args)
     {
         Application.EnableVisualStyles();
         string temp = Path.Combine(Path.GetTempPath(), "M3ESetup-" + Guid.NewGuid().ToString("N"));
@@ -55,14 +55,22 @@ static class SetupStub
 
         if (error != null || exe == null)
         {
-            MessageBox.Show("セットアップの展開に失敗しました。\n" + (error ?? "launcher not found"), "M3E Launcher Setup", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (Array.IndexOf(args, "--silent") < 0) MessageBox.Show("セットアップの展開に失敗しました。\n" + (error ?? "launcher not found"), "M3E Launcher Setup", MessageBoxButtons.OK, MessageBoxIcon.Error);
             TryDelete(temp);
             return 1;
         }
-        var p = Process.Start(new ProcessStartInfo(exe, "--setup") { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe) });
+        var p = Process.Start(new ProcessStartInfo(exe, "--setup" + Pass(args)) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe) });
         p.WaitForExit();
         TryDelete(temp);
         return p.ExitCode;
+    }
+
+    // Extra arguments (--silent, --dir=...) are handed to the launcher's setup
+    static string Pass(string[] args)
+    {
+        var sb = new StringBuilder();
+        foreach (var a in args) sb.Append(" \"").Append(a.TrimEnd('\\')).Append('"');
+        return sb.ToString();
     }
 
     static string Extract(string temp)

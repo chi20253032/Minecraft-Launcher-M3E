@@ -48,8 +48,15 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
-enum class Destination { HOME, INSTANCES, DISCOVER, IMPORT, ACCOUNTS, SETTINGS }
+enum class Destination { HOME, INSTANCES, DISCOVER, IMPORT, ACCOUNTS, SETTINGS, RECORDS }
+
+/**
+ * How to start a game. With [onExit] the caller handles the end itself (it gets true after a crash) and the usual
+ * crash dialog is not shown.
+ */
+class GameRun(val checkMods: Boolean = true, val onExit: ((crashed: Boolean) -> Unit)? = null)
 
 class AppState(internal val scope: CoroutineScope, val storage: Storage = Storage()) {
     val http = createHttpClient()
@@ -144,6 +151,7 @@ class AppState(internal val scope: CoroutineScope, val storage: Storage = Storag
     var paletteOpen by mutableStateOf(false)
 
     /** Global shortcuts: Ctrl+K palette, Ctrl+1…6 pages, Ctrl+Enter play last instance, Esc back. */
+    @Suppress("CyclomaticComplexMethod")
     fun onKey(e: androidx.compose.ui.input.key.KeyEvent): Boolean {
         if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return false
         val ctrl = e.isCtrlPressed || e.isMetaPressed
@@ -151,20 +159,20 @@ class AppState(internal val scope: CoroutineScope, val storage: Storage = Storag
         return when {
             ctrl && k == Key.K -> { paletteOpen = !paletteOpen; true }
             ctrl && k in navKeys -> { destination = Destination.entries[navKeys.indexOf(k)]; openInstanceId = null; true }
-            ctrl && k == Key.Enter -> { instances.maxByOrNull { it.lastPlayed }?.let(::play); true }
+            ctrl && k == Key.Enter -> { instances.maxByOrNull { it.lastPlayed }?.let { play(it) }; true }
             k == Key.Escape && paletteOpen -> { paletteOpen = false; true }
             k == Key.Escape && openInstanceId != null -> { openInstanceId = null; true }
             else -> false
         }
     }
-    private val navKeys = listOf(Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six)
+    private val navKeys = listOf(Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven)
 
     fun notify(msg: String) { scope.launch { snackbar.showSnackbar(msg, withDismissAction = true) } }
 
     private val jobs = HashMap<String, Job>()
 
     /** Cancels a running download / install job shown in the queue. */
-    fun cancelJob(key: String) { jobs[key]?.cancel(); progress.remove(key); running[key]?.destroy() }
+    fun cancelJob(key: String) { jobs[key]?.cancel(); progress.remove(key); instance(key)?.let(::kill) }
 
     internal fun guarded(key: String?, block: suspend () -> Unit): Job = scope.launch {
         try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) {
@@ -240,7 +248,10 @@ class AppState(internal val scope: CoroutineScope, val storage: Storage = Storag
     fun removeAccount(a: Account) { accounts.removeAll { it.uuid == a.uuid }; storage.saveAccounts(accounts.toList()) }
     fun selectAccount(a: Account) = updateSettings { it.copy(selectedAccount = a.uuid) }
 
-    fun kill(inst: Instance) { running[inst.id]?.destroy() }
+    /** Games the player stopped: their exit code is no crash. */
+    private val stopped: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    fun kill(inst: Instance) { running[inst.id]?.let { stopped += inst.id; it.destroy() } }
 
     // ------------------------------------------------------------ controllers
 
@@ -250,6 +261,10 @@ class AppState(internal val scope: CoroutineScope, val storage: Storage = Storag
     val profiles = ProfileController(this)
     /** Favourites, recently viewed projects and mod sets. */
     val library = LibraryController(this)
+    /** Repair, safe mode and the search for a broken mod. */
+    val trouble = TroubleController(this)
+    /** Play records, full backup and clean-up. */
+    val data = DataController(this)
 
     // ------------------------------------------------------------ instances
 
@@ -286,40 +301,20 @@ class AppState(internal val scope: CoroutineScope, val storage: Storage = Storag
         if (openInstanceId == inst.id) openInstanceId = null
     }
 
-    fun play(inst: Instance) {
-        if (running.containsKey(inst.id) || progress.containsKey(inst.id)) return
-        val account = selectedAccount ?: run { notify(tr("先に Microsoft アカウントでログインしてください")); destination = Destination.ACCOUNTS; return }
-        guarded(inst.id) {
-            progress[inst.id] = Progress(tr("アカウントを確認中"))
-            val method = runCatching { AuthMethod.valueOf(account.authMethod) }.getOrDefault(AuthMethod.AZURE)
-            val fresh = auth(method).ensureFresh(account)
-            if (fresh !== account) saveAccount(fresh)
-            val (installed, version) = installer.install(inst) { progress[inst.id] = it }
-            if (inst.loader != LoaderType.VANILLA && skipPrecheck.remove(inst.id) == null) {
-                val missing = withContext(Dispatchers.IO) { io.github.m3e.launcher.core.ModMetadata.missing(File(storage.gameDir(inst), "mods")) }
-                if (missing.isNotEmpty()) {
-                    saveInstance(installed)
-                    crashDialog = installed to (missing.map { m ->
-                        io.github.m3e.launcher.core.Diagnosis(tr("前提 Mod「{0}」がありません", m.modId), tr("必要としている Mod: {0}", m.requiredBy.joinToString(", ")),
-                            io.github.m3e.launcher.core.CrashFix.InstallMod(m.modId))
-                    } + io.github.m3e.launcher.core.Diagnosis(tr("このまま起動する"), tr("検出が間違っている場合はこちら"), io.github.m3e.launcher.core.CrashFix.LaunchAnyway))
-                    precheckTitle = true
-                    return@guarded
-                }
-            }
-            val updated = installed.copy(lastPlayed = System.currentTimeMillis())
-            saveInstance(instance(inst.id)?.let { saved -> updated.copy(quickPlay = saved.quickPlay) } ?: updated)
-            if (updated.autoBackup) {
-                progress[inst.id] = Progress(tr("ワールドをバックアップ中"))
-                withContext(Dispatchers.IO) { tools.backupAll(updated, settings.backupKeep) }
-            }
-            progress[inst.id] = Progress(tr("起動中"))
-            val cmd = launcher.buildCommand(updated, version, fresh, settings) + tools.quickPlayArgs(updated)
-            val proc = withContext(Dispatchers.IO) { launcher.start(updated, cmd) }
+    /** Starts the game. Returns the job that prepares and starts it, or null when that is not possible now. */
+    @Suppress("ReturnCount")
+    fun play(inst: Instance, run: GameRun = GameRun()): Job? {
+        if (running.containsKey(inst.id) || progress.containsKey(inst.id)) return null
+        if (run.onExit == null && trouble.searches.containsKey(inst.id)) { trouble.openSearch = inst.id; return null }
+        val account = selectedAccount ?: kotlin.run { notify(tr("先に Microsoft アカウントでログインしてください")); destination = Destination.ACCOUNTS; return null }
+        return guarded(inst.id) {
+            val game = prepareGame(inst, account, run) ?: return@guarded
+            val proc = withContext(Dispatchers.IO) { launcher.start(game.instance, game.command) }
+            stopped -= inst.id
             running[inst.id] = proc
-            logs[inst.id] = listOf("> " + launcher.redact(cmd, fresh).joinToString(" "))
+            logs[inst.id] = listOf("> " + game.shown)
             progress.remove(inst.id)
-            io.github.m3e.launcher.core.Log.i("launched ${inst.id} (${version.id})")
+            io.github.m3e.launcher.core.Log.i("launched ${inst.id} (${game.instance.installedVersionId})")
             when (settings.afterLaunch) { "MINIMIZE" -> windowAction("MINIMIZE"); "CLOSE" -> windowAction("HIDE") }
             val startedAt = System.currentTimeMillis()
             scope.launch(Dispatchers.IO) {
@@ -335,17 +330,70 @@ class AppState(internal val scope: CoroutineScope, val storage: Storage = Storag
                 flushLog(inst.id, buf)
                 val code = proc.waitFor()
                 running.remove(inst.id)
-                instance(inst.id)?.let { saveInstance(it.copy(playTimeMs = it.playTimeMs + (System.currentTimeMillis() - startedAt))) }
-                if (settings.afterLaunch != "KEEP" && running.isEmpty()) windowAction("RESTORE")
-                io.github.m3e.launcher.core.Log.i("${inst.id} exited with $code")
-                if (code != 0) {
-                    val crash = File(storage.gameDir(updated), "crash-reports").listFiles()
-                        ?.filter { it.lastModified() >= updated.lastPlayed!! }?.maxByOrNull { it.lastModified() }
-                    val found = io.github.m3e.launcher.core.CrashAnalyzer.analyze(logs[inst.id].orEmpty(), crash)
-                    if (found.isNotEmpty()) { precheckTitle = false; crashDialog = updated to found }
-                    else notify(tr("ゲームが異常終了しました (exit {0})", code) + (crash?.let { " — ${it.name}" } ?: ""))
-                }
+                onGameExit(game.instance, startedAt, code, run)
             }
+        }
+    }
+
+    /** Command line of a game that is ready to start. [shown] is the same without the access token. */
+    internal class PreparedGame(val instance: Instance, val command: List<String>, val shown: String)
+
+    /** Replaced in tests, which have neither an account nor the game. */
+    internal var prepareGame: suspend (Instance, Account, GameRun) -> PreparedGame? = ::prepare
+
+    /** Signs in, downloads what is missing and checks the mods. Null when mods are missing and the player has to decide. */
+    private suspend fun prepare(inst: Instance, account: Account, run: GameRun): PreparedGame? {
+        progress[inst.id] = Progress(tr("アカウントを確認中"))
+        val method = runCatching { AuthMethod.valueOf(account.authMethod) }.getOrDefault(AuthMethod.AZURE)
+        val fresh = auth(method).ensureFresh(account)
+        if (fresh !== account) saveAccount(fresh)
+        val (installed, version) = installer.install(inst) { progress[inst.id] = it }
+        if (run.checkMods && inst.loader != LoaderType.VANILLA && skipPrecheck.remove(inst.id) == null) {
+            val missing = withContext(Dispatchers.IO) { io.github.m3e.launcher.core.ModMetadata.missing(File(storage.gameDir(inst), "mods")) }
+            if (missing.isNotEmpty()) {
+                saveInstance(installed)
+                crashDialog = installed to (missing.map { m ->
+                    io.github.m3e.launcher.core.Diagnosis(tr("前提 Mod「{0}」がありません", m.modId), tr("必要としている Mod: {0}", m.requiredBy.joinToString(", ")),
+                        io.github.m3e.launcher.core.CrashFix.InstallMod(m.modId))
+                } + io.github.m3e.launcher.core.Diagnosis(tr("このまま起動する"), tr("検出が間違っている場合はこちら"), io.github.m3e.launcher.core.CrashFix.LaunchAnyway))
+                precheckTitle = true
+                return null
+            }
+        }
+        val updated = installed.copy(lastPlayed = System.currentTimeMillis())
+        saveInstance(instance(inst.id)?.let { saved -> updated.copy(quickPlay = saved.quickPlay) } ?: updated)
+        if (updated.autoBackup) {
+            progress[inst.id] = Progress(tr("ワールドをバックアップ中"))
+            withContext(Dispatchers.IO) { tools.backupAll(updated, settings.backupKeep) }
+        }
+        progress[inst.id] = Progress(tr("起動中"))
+        val cmd = launcher.buildCommand(updated, version, fresh, settings) + tools.quickPlayArgs(updated)
+        return PreparedGame(updated, cmd, launcher.redact(cmd, fresh).joinToString(" "))
+    }
+
+    private fun onGameExit(inst: Instance, startedAt: Long, code: Int, run: GameRun) {
+        val playedMs = System.currentTimeMillis() - startedAt
+        instance(inst.id)?.let { saveInstance(it.copy(playTimeMs = it.playTimeMs + playedMs)) }
+        data.addSession(inst, startedAt, playedMs)
+        if (settings.afterLaunch != "KEEP" && running.isEmpty()) windowAction("RESTORE")
+        io.github.m3e.launcher.core.Log.i("${inst.id} exited with $code")
+        val crashed = !stopped.remove(inst.id) && code != 0
+        when {
+            run.onExit != null -> run.onExit.invoke(crashed)
+            crashed -> showCrash(inst, code)
+            else -> trouble.forget(inst)
+        }
+    }
+
+    private fun showCrash(inst: Instance, code: Int) {
+        val crash = File(storage.gameDir(inst), "crash-reports").listFiles()
+            ?.filter { it.lastModified() >= inst.lastPlayed }?.maxByOrNull { it.lastModified() }
+        val exit = tr("ゲームが異常終了しました (exit {0})", code) + (crash?.let { " — ${it.name}" } ?: "")
+        val found = io.github.m3e.launcher.core.CrashAnalyzer.analyze(logs[inst.id].orEmpty(), crash)
+        if (found.isEmpty() && !trouble.hasMods(inst)) { notify(exit); return }
+        precheckTitle = false
+        crashDialog = inst to found.ifEmpty {
+            listOf(io.github.m3e.launcher.core.Diagnosis(tr("原因を自動で特定できませんでした"), exit + "\n" + tr("「原因の Mod を探す」で、問題を起こしている Mod を絞り込めます。")))
         }
     }
 
@@ -383,16 +431,19 @@ class AppState(internal val scope: CoroutineScope, val storage: Storage = Storag
                 val hit = modrinth.project(fix.modId) ?: throw io.github.m3e.launcher.api.ApiException(tr("「{0}」が Modrinth で見つかりません", fix.modId))
                 quickInstall(hit, ContentKind.MOD, inst)
             }
-            io.github.m3e.launcher.core.CrashFix.MoreMemory -> {
-                val mb = ((inst.memoryMb ?: settings.defaultMemoryMb) + 2048).coerceAtMost(16384)
-                saveInstance(inst.copy(memoryMb = mb))
-                notify(tr("メモリを {0} MB にしました", mb))
-            }
+            io.github.m3e.launcher.core.CrashFix.MoreMemory -> addMemory(inst)
             io.github.m3e.launcher.core.CrashFix.UseRecommendedJava -> { saveInstance(inst.copy(javaPath = null)); notify(tr("Java を自動選択に戻しました")) }
             io.github.m3e.launcher.core.CrashFix.OpenModsFolder -> Platform.openFolder(File(storage.gameDir(inst), "mods").apply { mkdirs() })
             io.github.m3e.launcher.core.CrashFix.Repair -> repair(inst)
+            io.github.m3e.launcher.core.CrashFix.RollbackMods -> trouble.repair(inst, listOf(fix))
             io.github.m3e.launcher.core.CrashFix.LaunchAnyway -> { skipPrecheck[inst.id] = true; play(inst) }
         }
+    }
+
+    internal fun addMemory(inst: Instance) {
+        val mb = ((inst.memoryMb ?: settings.defaultMemoryMb) + 2048).coerceAtMost(16384)
+        saveInstance(inst.copy(memoryMb = mb))
+        notify(tr("メモリを {0} MB にしました", mb))
     }
 
     fun duplicateInstance(inst: Instance) = guarded(inst.id) {

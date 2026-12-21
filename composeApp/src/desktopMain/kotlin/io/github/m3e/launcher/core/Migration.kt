@@ -20,10 +20,12 @@ object Migration {
     }
 
     /** After the new copy is installed: removes the MSI once this process exits, then starts the new copy. */
-    fun finish(newDir: File) {
+    fun finish(newDir: File, restart: Boolean = true, options: SelfInstall.Options = SelfInstall.Options(newDir)) {
         when (Platform.os) {
             Os.WINDOWS -> {
                 val exe = SelfInstall.exeIn(newDir).path.replace("'", "''")
+                // The MSI's shortcuts have the same names as ours and go away with it, so ours are made again afterwards
+                val links = SelfInstall.shortcutScript(newDir, options).replace("\n", "\n                    ")
                 val script = """
                     Wait-Process -Id ${ProcessHandle.current().pid()} -ErrorAction SilentlyContinue
                     Start-Sleep -Milliseconds 500
@@ -31,14 +33,15 @@ object Migration {
                     Get-ItemProperty ${'$'}keys -ErrorAction SilentlyContinue |
                       Where-Object { ${'$'}_.DisplayName -eq 'M3E Launcher' -and ${'$'}_.WindowsInstaller -eq 1 } |
                       ForEach-Object { Start-Process msiexec.exe -ArgumentList '/x', ${'$'}_.PSChildName, '/qn', '/norestart' -Wait }
-                    Start-Process -FilePath '$exe'
+                    $links
+                    ${if (restart) "Start-Process -FilePath '$exe'" else ""}
                     Remove-Item -LiteralPath ${'$'}MyInvocation.MyCommand.Path -Force
                 """.trimIndent()
                 val f = File.createTempFile("m3e-migrate-", ".ps1")
-                f.writeBytes(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + script.toByteArray(Charsets.UTF_8))
+                Windows.writeScript(f, script)
                 Windows.runHidden("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", f.path)
             }
-            else -> SelfInstall.launch(newDir)
+            else -> if (restart) SelfInstall.launch(newDir)
         }
     }
 }

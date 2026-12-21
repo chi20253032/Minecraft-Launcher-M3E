@@ -64,4 +64,45 @@ class DeltaUpdateTest {
         assertTrue(DeltaUpdate.plan(root, remote).changed.isEmpty())
         tmp.deleteRecursively()
     }
+
+    @Test
+    fun failedSwapPutsEverythingBack() {
+        val tmp = Files.createTempDirectory("rollback").toFile()
+        val root = File(tmp, "install"); val staging = File(root, ".update/files")
+        File(root, "app").mkdirs(); File(staging, "app").mkdirs()
+        File(root, "app/a.jar").writeText("old a"); File(staging, "app/a.jar").writeText("new a")
+        File(staging, "app/b.jar").writeText("new b")
+        // "blocked" is a file, so nothing can be put inside it and the swap fails half-way
+        File(root, "zblocked").writeText("file"); File(staging, "zblocked/x").apply { parentFile.mkdirs() }.writeText("x")
+        val plan = DeltaUpdate.Plan(root, emptyList(), emptyList(), 0)
+        kotlin.test.assertFailsWith<java.io.IOException> { DeltaUpdate.applyNow(plan, staging) }
+        assertEquals("old a", File(root, "app/a.jar").readText())
+        assertFalse(File(root, "app/b.jar").exists())
+        tmp.deleteRecursively()
+    }
+
+    /** macOS and Linux app folders contain links to folders; what is behind them must not be listed a second time. */
+    @Test
+    fun linksToFoldersAreReplacedNotFollowed() {
+        val tmp = Files.createTempDirectory("links").toFile()
+        val root = File(tmp, "install"); val staging = File(root, ".update/files")
+        fun put(base: File, rel: String, text: String) = File(base, rel).apply { parentFile.mkdirs() }.writeText(text)
+        fun link(base: File, rel: String, to: String) = Files.createSymbolicLink(File(base, rel).toPath(), java.nio.file.Path.of(to))
+        fun entry(rel: String, text: String, mode: Int = 0) = rel to DeltaUpdate.Entry(rel,
+            java.util.zip.CRC32().apply { update(text.toByteArray()) }.value, 1, text.length.toLong(), 0, 0, mode)
+        put(root, "lib/real/a", "old"); put(root, "lib/swap/s", "s"); put(root, "lib/gone", "x")
+        try { link(root, "lib/link", "real") } catch (_: java.io.IOException) { return } // Windows without the right to create links
+        link(root, "lib/oldlink", "real")
+        val remote = mapOf(entry("lib/real/a", "new"), entry("lib/link", "real", 0xA1FF), entry("lib/swap", "real", 0xA1FF), entry("lib/oldlink/f", "f"))
+        val plan = DeltaUpdate.plan(root, remote)
+        assertEquals(setOf("lib/gone", "lib/oldlink"), plan.removed.map { it.relativeTo(root).invariantSeparatorsPath }.toSet())
+        put(staging, "lib/real/a", "new"); link(staging, "lib/link", "real"); link(staging, "lib/swap", "real"); put(staging, "lib/oldlink/f", "f")
+        DeltaUpdate.applyNow(plan, staging)
+        assertEquals("new", File(root, "lib/real/a").readText())
+        assertTrue(Files.isSymbolicLink(File(root, "lib/link").toPath()) && Files.isSymbolicLink(File(root, "lib/swap").toPath()))
+        assertFalse(Files.isSymbolicLink(File(root, "lib/oldlink").toPath()) || File(root, "lib/gone").exists())
+        assertEquals(listOf("a"), File(root, "lib/real").list()!!.toList())
+        assertTrue(DeltaUpdate.plan(root, remote).let { it.changed.isEmpty() && it.removed.isEmpty() })
+        tmp.deleteRecursively()
+    }
 }

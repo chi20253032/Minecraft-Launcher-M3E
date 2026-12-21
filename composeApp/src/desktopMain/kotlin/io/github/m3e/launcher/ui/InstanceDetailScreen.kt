@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SystemUpdateAlt
 import androidx.compose.material.icons.outlined.Upload
@@ -80,6 +81,7 @@ fun InstanceDetailScreen(state: AppState, id: String) {
     var tab by remember { mutableIntStateOf(0) }
     var confirmDelete by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
+    var safeMode by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { state.openInstanceId = null }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("戻る")) }
@@ -100,6 +102,9 @@ fun InstanceDetailScreen(state: AppState, id: String) {
             IconButton(onClick = { state.repair(inst) }, enabled = !state.progress.containsKey(inst.id)) {
                 Icon(Icons.Outlined.Build, tr("ファイルを修復"))
             }
+            if (state.trouble.hasMods(inst)) IconButton(onClick = { safeMode = true }, enabled = !state.running.containsKey(inst.id) && !state.trouble.searches.containsKey(inst.id)) {
+                Icon(Icons.Outlined.HealthAndSafety, tr("セーフモードで起動"))
+            }
             IconButton(onClick = { state.duplicateInstance(inst) }) { Icon(Icons.Outlined.ContentCopy, tr("複製")) }
             IconButton(onClick = { Platform.openFolder(state.storage.gameDir(inst)) }) { Icon(Icons.Outlined.FolderOpen, tr("フォルダを開く")) }
             IconButton(onClick = { exporting = true }) { Icon(Icons.Outlined.Upload, tr("書き出し")) }
@@ -108,6 +113,7 @@ fun InstanceDetailScreen(state: AppState, id: String) {
             PlayButton(state, inst, large = true)
         }
         ProgressPanel(state.progress[inst.id], Modifier.padding(top = 12.dp))
+        if (state.trouble.searches.containsKey(inst.id)) SearchCard { state.trouble.openSearch = inst.id }
         if (inst.pack != null) PackUpdateCard(state, inst)
         PrimaryTabRow(selectedTabIndex = tab, Modifier.padding(top = 12.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
             tabs.forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(tr(t)) }) }
@@ -125,6 +131,7 @@ fun InstanceDetailScreen(state: AppState, id: String) {
             }
         }
     }
+    if (safeMode) SafeModeDialog(onStart = { state.trouble.safeMode(inst) }) { safeMode = false }
     if (exporting) ExportDialog(state, inst) { exporting = false }
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
@@ -133,6 +140,15 @@ fun InstanceDetailScreen(state: AppState, id: String) {
         confirmButton = { TextButton(onClick = { state.deleteInstance(inst); confirmDelete = false }) { Text(tr("削除"), color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(tr("キャンセル")) } },
     )
+}
+
+/** Mods are switched off by an unfinished search; without this the player would wonder where they went. */
+@Composable
+private fun SearchCard(onOpen: () -> Unit) = Card(Modifier.padding(top = 12.dp).fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
+    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(tr("原因の Mod を探している途中です。一部の Mod を一時的に無効にしています。"), Modifier.weight(1f))
+        FilledTonalButton(onClick = onOpen) { Text(tr("続ける")) }
+    }
 }
 
 @Composable
@@ -147,6 +163,7 @@ private fun ContentTab(state: AppState, inst: Instance, kind: ContentKind) {
     var showUpdates by remember { mutableStateOf(false) }
     var showSnapshots by remember { mutableStateOf(false) }
     var showSets by remember { mutableStateOf(false) }
+    var askSearch by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     fun run(label: String, block: suspend () -> Unit) {
         busy = label
@@ -154,7 +171,7 @@ private fun ContentTab(state: AppState, inst: Instance, kind: ContentKind) {
     }
     val items = all.filter { (query.isBlank() || query.lowercase() in (it.displayName + " " + it.file.name).lowercase()) && (!onlyDisabled || !it.enabled) }
     Column {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             FilledTonalButton(onClick = { state.discoverTarget = inst.id; state.destination = Destination.DISCOVER }) {
                 Icon(Icons.Outlined.Add, null); Spacer(Modifier.width(6.dp)); Text(tr("{0}を追加", kind.label))
             }
@@ -167,6 +184,7 @@ private fun ContentTab(state: AppState, inst: Instance, kind: ContentKind) {
                 }) { Icon(Icons.Outlined.Search, null); Spacer(Modifier.width(6.dp)); Text(tr("Mod を識別")) }
                 OutlinedButton(onClick = { showSnapshots = true }) { Text(tr("スナップショット")) }
                 OutlinedButton(onClick = { showSets = true }) { Text(tr("Mod セット")) }
+                OutlinedButton(enabled = state.trouble.hasMods(inst), onClick = { askSearch = true }) { Text(tr("原因の Mod を探す")) }
             }
             OutlinedButton(onClick = { Platform.openFolder(File(state.storage.gameDir(inst), kind.folder)) }) { Text(tr("フォルダ")) }
         }
@@ -197,6 +215,7 @@ private fun ContentTab(state: AppState, inst: Instance, kind: ContentKind) {
         state.updateMods(inst, chosen) { updates.removeAll(chosen) }
     }
     if (showSnapshots) SnapshotsDialog(state, inst) { showSnapshots = false }
+    if (askSearch) SearchIntroDialog(onStart = { state.trouble.startSearch(inst) }) { askSearch = false }
     if (showSets) ModSetsDialog(state, inst) { showSets = false }
 }
 
