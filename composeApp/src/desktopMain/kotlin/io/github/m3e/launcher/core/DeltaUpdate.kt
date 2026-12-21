@@ -13,6 +13,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
 import java.util.zip.CRC32
 import java.util.zip.Inflater
@@ -154,6 +155,10 @@ object DeltaUpdate {
         return f.isFile && f.length() == e.size && crc32(f) == e.crc
     }
 
+    /** Files and symbolic links below [dir]. Links are listed as such and never followed, even when they lead to a folder. */
+    private fun filesAndLinks(dir: File): List<File> = if (!dir.exists()) emptyList() else
+        Files.walk(dir.toPath()).use { w -> w.filter { !Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) }.map { it.toFile() }.toList() }
+
     fun plan(root: File, remote: Map<String, Entry>): Plan {
         val changed = remote.filter { (rel, e) ->
             !sameContent(File(root, rel), e)
@@ -161,8 +166,11 @@ object DeltaUpdate {
         // Only folders the app owns are cleaned (app/, runtime/, Contents/...), never user files next to them
         val owned = remote.keys.filter { '/' in it }.map { it.substringBefore('/') }.toSet()
         val removed = owned.flatMap { top ->
-            File(root, top).walkTopDown().filter { it.isFile }
-                .filter { it.relativeTo(root).invariantSeparatorsPath !in remote }.toList()
+            filesAndLinks(File(root, top)).filter { f ->
+                val rel = f.relativeTo(root).invariantSeparatorsPath
+                // A folder that becomes a link or file goes away as a whole when that is put in place
+                rel !in remote && generateSequence(rel.substringBeforeLast('/', "")) { it.substringBeforeLast('/', "") }.takeWhile { it.isNotEmpty() }.none { it in remote }
+            }
         }
         return Plan(root, changed, removed, changed.sumOf { it.compressedSize })
     }
@@ -221,7 +229,7 @@ object DeltaUpdate {
 
     /** Paths (relative, with /) of everything in [staging], in the order they should be put in place. */
     private fun ordered(plan: Plan, staging: File): List<String> =
-        staging.walkTopDown().filter { it.isFile || Files.isSymbolicLink(it.toPath()) }.map { it.relativeTo(staging).invariantSeparatorsPath }.toList()
+        filesAndLinks(staging).map { it.relativeTo(staging).invariantSeparatorsPath }
             // New jars first and the .cfg that lists them last: until then the old version still starts
             .sortedBy { rel -> if (rel.endsWith(".cfg")) 2 else if (File(plan.root, rel).exists()) 1 else 0 }
 
@@ -238,12 +246,15 @@ object DeltaUpdate {
             undo.addFirst { Files.move(to.toPath(), from.toPath(), StandardCopyOption.REPLACE_EXISTING) }
         }
         try {
+            // Old links go first: new files may need a real folder in their place
+            val (links, files) = plan.removed.partition { Files.isSymbolicLink(it.toPath()) }
+            for (f in links) move(f, File(old, f.relativeTo(plan.root).path))
             for (rel in ordered(plan, staging)) {
                 val target = File(plan.root, rel)
                 if (target.exists() || Files.isSymbolicLink(target.toPath())) move(target, File(old, rel))
                 move(File(staging, rel), target)
             }
-            for (f in plan.removed) move(f, File(old, f.relativeTo(plan.root).path))
+            for (f in files) move(f, File(old, f.relativeTo(plan.root).path))
         } catch (e: java.io.IOException) {
             undo.forEach { runCatching(it) }
             throw e
