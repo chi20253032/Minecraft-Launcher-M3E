@@ -210,7 +210,7 @@ object DeltaUpdate {
         val remote = relative(centralDirectory(reader, total))
         val plan = plan(root, remote)
         Log.i("Delta update: ${plan.changed.size} changed, ${plan.removed.size} removed, ${plan.downloadBytes} bytes")
-        val staging = File(root, ".update/files").apply { deleteRecursively(); mkdirs() }
+        val staging = File(root, ".update/files").apply { deleteTree(); mkdirs() }
         val stage = tr("差分をダウンロード中 ({0} 個のファイル)", plan.changed.size)
         download(reader, total, plan, remote, staging) { done ->
             onProgress(Progress(stage, (done / 1024).toInt(), (plan.downloadBytes / 1024).toInt().coerceAtLeast(1), done))
@@ -230,7 +230,7 @@ object DeltaUpdate {
      * succeeded; on any error they are put back, so the old version keeps working.
      */
     fun applyNow(plan: Plan, staging: File) {
-        val old = File(staging.parentFile, "old").apply { deleteRecursively(); mkdirs() }
+        val old = File(staging.parentFile, "old").apply { deleteTree(); mkdirs() }
         val undo = ArrayDeque<() -> Unit>()
         fun move(from: File, to: File) {
             to.parentFile.mkdirs()
@@ -248,7 +248,7 @@ object DeltaUpdate {
             undo.forEach { runCatching(it) }
             throw e
         }
-        staging.parentFile.deleteRecursively()
+        staging.parentFile.deleteTree()
     }
 
     /**

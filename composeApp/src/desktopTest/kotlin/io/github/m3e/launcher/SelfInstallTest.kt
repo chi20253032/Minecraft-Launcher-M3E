@@ -36,4 +36,20 @@ class SelfInstallTest {
         assertTrue(!dir.exists())
         tmp.deleteRecursively()
     }
+
+    /** An instance linked from another launcher must be unlinked, not wiped (macOS and Linux). */
+    @Test fun deletingALinkedInstanceKeepsTheOriginal() {
+        val tmp = Files.createTempDirectory("link").toFile()
+        val original = File(tmp, "prism/saves").apply { mkdirs() }
+        File(original, "level.dat").writeText("world")
+        val storage = io.github.m3e.launcher.core.Storage(File(tmp, "data"))
+        val inst = io.github.m3e.launcher.model.Instance("linked", "Linked", "1.21.1")
+        storage.saveInstance(inst)
+        try { Files.createSymbolicLink(File(storage.instanceDir("linked"), "minecraft").toPath(), original.parentFile.toPath()) }
+        catch (_: java.io.IOException) { return } // Windows without the right to create links
+        storage.deleteInstance("linked")
+        assertFalse(storage.instanceDir("linked").exists())
+        assertEquals("world", File(original, "level.dat").readText())
+        tmp.deleteRecursively()
+    }
 }

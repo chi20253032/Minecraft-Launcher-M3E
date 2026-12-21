@@ -88,7 +88,7 @@ class Storage(
         write(File(instanceDir(inst.id), "instance.json"), Instance.serializer(), inst)
     }
 
-    fun deleteInstance(id: String) { instanceDir(id).deleteRecursively() }
+    fun deleteInstance(id: String) { instanceDir(id).deleteTree() }
 
     fun newInstanceId(name: String): String {
         val base = name.lowercase().replace(Regex("[^a-z0-9._-]+"), "-").trim('-').ifBlank { "instance" }

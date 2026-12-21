@@ -90,7 +90,7 @@ object SelfInstall {
         require(src.canonicalFile != dir.canonicalFile) { "Already installed here" }
         require(OWNED.none { File(dir, it).exists() } || exeIn(dir).isFile) { tr("インストール先に別のファイルがあります: {0}", dir.path) }
         try { copyApp(src, dir, onProgress) } finally {
-            File(dir, ".update").deleteRecursively()
+            File(dir, ".update").deleteTree()
             if (dir.list()?.isEmpty() == true) dir.delete()
         }
         when (Platform.os) {
@@ -103,7 +103,7 @@ object SelfInstall {
 
     /** Copies next to the target first and then swaps, so a full disk or a running launcher cannot leave half an install. */
     internal fun copyApp(src: File, dir: File, onProgress: (Int, Int) -> Unit) {
-        val work = File(dir, ".update").apply { deleteRecursively() }
+        val work = File(dir, ".update").apply { deleteTree() }
         val fresh = File(work, "files")
         val old = File(work, "old").apply { mkdirs() }
         val files = Files.walk(src.toPath()).use { w -> w.filter { !Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) }.toList() }
@@ -215,13 +215,13 @@ object SelfInstall {
             else -> { // files can be deleted while running here
                 File(Platform.dataHome, "applications/m3e-launcher.desktop").delete()
                 deleteOwned(dir)
-                if (deleteData) dataDir.deleteRecursively()
+                if (deleteData) dataDir.deleteTree()
             }
         }
     }
 
     internal fun deleteOwned(dir: File) {
-        OWNED.forEach { File(dir, it).deleteRecursively() }
+        OWNED.forEach { File(dir, it).deleteTree() }
         if (dir.list().isNullOrEmpty()) dir.delete()
     }
 

@@ -179,7 +179,7 @@ class Importer(private val storage: Storage) {
             createdAt = System.currentTimeMillis(), importedFrom = c.source.labelKey)
         storage.saveInstance(inst)
         val target = File(storage.instanceDir(inst.id), "minecraft")
-        target.deleteRecursively()
+        target.deleteTree()
         if (link && Platform.os != Os.WINDOWS) {
             Files.createSymbolicLink(target.toPath(), c.gameDir.toPath())
         } else {
