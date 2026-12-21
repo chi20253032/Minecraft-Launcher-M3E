@@ -87,16 +87,7 @@ class Updater(private val http: HttpClient, private val downloader: Downloader, 
     private fun delta(root: File, zipUrl: String, onProgress: (Progress) -> Unit): UpdateResult {
         onProgress(Progress(tr("変更されたファイルを確認中")))
         val (reader, total) = DeltaUpdate.httpReader(zipUrl)
-        val remote = DeltaUpdate.relative(DeltaUpdate.centralDirectory(reader, total))
-        val plan = DeltaUpdate.plan(root, remote)
-        Log.i("Delta update: ${plan.changed.size} changed, ${plan.removed.size} removed, ${plan.downloadBytes} bytes")
-        val staging = File(root, ".update/files").apply { deleteRecursively(); mkdirs() }
-        val stage = tr("差分をダウンロード中 ({0} 個のファイル)", plan.changed.size)
-        DeltaUpdate.download(reader, total, plan, remote, staging) { done ->
-            onProgress(Progress(stage, (done / 1024).toInt(), (plan.downloadBytes / 1024).toInt().coerceAtLeast(1), done))
-        }
-        onProgress(Progress(tr("アップデートを適用中")))
-        return if (DeltaUpdate.apply(plan, staging)) UpdateResult.RESTARTED_LATER else UpdateResult.RESTART_NOW
+        return DeltaUpdate.applyZip(root, reader, total, restart = true, onProgress)
     }
 
     companion object {

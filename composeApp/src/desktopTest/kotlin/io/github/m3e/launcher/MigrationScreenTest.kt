@@ -30,7 +30,7 @@ class MigrationScreenTest {
         setContent {
             CompositionLocalProvider(LocalDensity provides Density(scale)) {
                 Box(Modifier.size(width.dp, height.dp)) {
-                    MigrationScreen(onExit = { exited = true }, install = { d, p -> p(1f); installed = d }, finish = { finished = it })
+                    MigrationScreen(onExit = { exited = true }, install = { d, p -> p(1f); installed = d; d }, finish = { finished = it })
                 }
             }
         }

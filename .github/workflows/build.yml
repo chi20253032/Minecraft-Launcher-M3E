@@ -33,6 +33,30 @@ jobs:
           7z a -tzip ../../../../../../app.zip . | Out-Null
           Pop-Location
           ./packaging/windows/build-setup.ps1 -AppZip app.zip -Out m3e-launcher-setup.exe
+      # Install, update in place and uninstall the packaged app for real
+      - name: End-to-end test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $v = (Select-String -Path gradle.properties -Pattern '^appVersion=(.*)$').Matches[0].Groups[1].Value
+          ./gradlew :composeApp:packageMsi
+          Copy-Item -Recurse composeApp/build/compose/binaries/main/app appB
+          $cfg = "appB/M3E Launcher/app/M3E Launcher.cfg"
+          (Get-Content $cfg) -replace "m3e.version=.*$", "m3e.version=99.0.0" | Set-Content $cfg
+          Set-Content "appB/M3E Launcher/app/e2e-added.txt" "added"
+          Push-Location appB; 7z a -tzip ../appB.zip . | Out-Null; Pop-Location
+          ./packaging/e2e/windows.ps1 -Msi (Get-Item composeApp/build/compose/binaries/main/msi/*.msi).FullName `
+            -Setup (Resolve-Path m3e-launcher-setup.exe).Path -Zip (Resolve-Path appB.zip).Path -VersionA $v -VersionB 99.0.0
+      - name: End-to-end test (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          v=$(grep '^appVersion=' gradle.properties | cut -d= -f2)
+          cp -a composeApp/build/compose/binaries/main/app appB
+          sed -i 's/m3e.version=.*$/m3e.version=99.0.0/' "appB/M3E Launcher/lib/app/M3E Launcher.cfg"
+          echo added > "appB/M3E Launcher/lib/app/e2e-added.txt"
+          (cd appB && zip -qry ../appB.zip .)
+          ./packaging/e2e/unix.sh "composeApp/build/compose/binaries/main/app/M3E Launcher" "$v" "$PWD/appB.zip" 99.0.0
       - name: Portable zip
         shell: bash
         run: |

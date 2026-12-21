@@ -64,4 +64,20 @@ class DeltaUpdateTest {
         assertTrue(DeltaUpdate.plan(root, remote).changed.isEmpty())
         tmp.deleteRecursively()
     }
+
+    @Test
+    fun failedSwapPutsEverythingBack() {
+        val tmp = Files.createTempDirectory("rollback").toFile()
+        val root = File(tmp, "install"); val staging = File(root, ".update/files")
+        File(root, "app").mkdirs(); File(staging, "app").mkdirs()
+        File(root, "app/a.jar").writeText("old a"); File(staging, "app/a.jar").writeText("new a")
+        File(staging, "app/b.jar").writeText("new b")
+        // "blocked" is a file, so nothing can be put inside it and the swap fails half-way
+        File(root, "zblocked").writeText("file"); File(staging, "zblocked/x").apply { parentFile.mkdirs() }.writeText("x")
+        val plan = DeltaUpdate.Plan(root, emptyList(), emptyList(), 0)
+        kotlin.test.assertFailsWith<java.io.IOException> { DeltaUpdate.applyNow(plan, staging) }
+        assertEquals("old a", File(root, "app/a.jar").readText())
+        assertFalse(File(root, "app/b.jar").exists())
+        tmp.deleteRecursively()
+    }
 }

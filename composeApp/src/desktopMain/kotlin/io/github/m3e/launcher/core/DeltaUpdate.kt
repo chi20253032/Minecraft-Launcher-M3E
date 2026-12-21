@@ -1,5 +1,6 @@
 package io.github.m3e.launcher.core
 
+import io.github.m3e.launcher.i18n.tr
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
@@ -28,7 +29,12 @@ object DeltaUpdate {
     /** Files kept as they are: user data and markers that are not part of the app. */
     private val KEEP = setOf("portable.txt", "data", ".update")
 
-    data class Entry(val name: String, val crc: Long, val compressedSize: Long, val size: Long, val method: Int, val localOffset: Long)
+    data class Entry(val name: String, val crc: Long, val compressedSize: Long, val size: Long, val method: Int, val localOffset: Long,
+        /** Unix mode from the zip (0 when the zip was made on Windows). */
+        val mode: Int = 0) {
+        val isSymlink get() = mode and 0xF000 == 0xA000
+        val isExecutable get() = mode and 0x49 != 0
+    }
 
     data class Plan(val root: File, val changed: List<Entry>, val removed: List<File>, val downloadBytes: Long)
 
@@ -42,7 +48,10 @@ object DeltaUpdate {
         }?.canonicalFile
     }
 
-    fun canUpdateInPlace(root: File): Boolean = Files.isWritable(root.toPath()) && File(root, if (Platform.os == Os.MAC) "Contents" else "app").isDirectory
+    fun canUpdateInPlace(root: File): Boolean = Files.isWritable(root.toPath()) && appJarDir(root).isDirectory
+
+    /** The folder with the launcher's jars: app/ on Windows, lib/app/ on Linux, Contents/app/ on macOS. */
+    fun appJarDir(root: File): File = File(root, when (Platform.os) { Os.WINDOWS -> "app"; Os.LINUX -> "lib/app"; Os.MAC -> "Contents/app" })
 
     // ---- remote zip access ----
 
@@ -70,7 +79,7 @@ object DeltaUpdate {
     private fun le(b: ByteArray, off: Int = 0): ByteBuffer = ByteBuffer.wrap(b, off, b.size - off).order(ByteOrder.LITTLE_ENDIAN)
 
     /** Parses the zip's central directory (zip64 included). */
-    @Suppress("NestedBlockDepth")
+    @Suppress("NestedBlockDepth", "CyclomaticComplexMethod")
     fun centralDirectory(reader: RangeReader, total: Long): List<Entry> {
         val tailLen = minOf(total, 65_557L + 20)
         val tail = reader.read(total - tailLen, total)
@@ -95,6 +104,8 @@ object DeltaUpdate {
             val nLen = cd.getShort(p + 28).toInt() and 0xffff
             val xLen = cd.getShort(p + 30).toInt() and 0xffff
             val cLen = cd.getShort(p + 32).toInt() and 0xffff
+            // "version made by": the high byte is 3 when the attributes are Unix modes
+            val mode = if (cd.get(p + 5).toInt() == 3) cd.getInt(p + 38) ushr 16 else 0
             var local = cd.getInt(p + 42).toLong() and 0xffffffffL
             val nameBytes = ByteArray(nLen).also { cd.position(p + 46); cd.get(it) }
             // zip64 extra field: values are present only for fields that overflowed, in this order
@@ -112,7 +123,7 @@ object DeltaUpdate {
                 x += 4 + len
             }
             val name = String(nameBytes, StandardCharsets.UTF_8).replace('\\', '/')
-            if (!name.endsWith("/")) out += Entry(name, crc, comp, size, method, local)
+            if (!name.endsWith("/")) out += Entry(name, crc, comp, size, method, local, mode)
             cd.position(p + 46 + nLen + xLen + cLen)
         }
         return out
@@ -134,10 +145,18 @@ object DeltaUpdate {
             .filterKeys { it.isNotEmpty() && it.substringBefore('/') !in KEEP && !it.split('/').contains("..") }
     }
 
+    @Suppress("ReturnCount")
+    private fun sameContent(f: File, e: Entry): Boolean {
+        val link = Files.isSymbolicLink(f.toPath())
+        if (link != e.isSymlink) return false
+        // a zip stores a symbolic link as a small file holding the link's target
+        if (link) return CRC32().also { it.update(Files.readSymbolicLink(f.toPath()).toString().toByteArray()) }.value == e.crc
+        return f.isFile && f.length() == e.size && crc32(f) == e.crc
+    }
+
     fun plan(root: File, remote: Map<String, Entry>): Plan {
         val changed = remote.filter { (rel, e) ->
-            val f = File(root, rel)
-            !(f.isFile && f.length() == e.size && crc32(f) == e.crc)
+            !sameContent(File(root, rel), e)
         }.values.toList()
         // Only folders the app owns are cleaned (app/, runtime/, Contents/...), never user files next to them
         val owned = remote.keys.filter { '/' in it }.map { it.substringBefore('/') }.toSet()
@@ -175,60 +194,126 @@ object DeltaUpdate {
                 target.parentFile.mkdirs()
                 data.use { input -> target.outputStream().use { input.copyTo(it) } }
                 check(target.length() == e.size && crc32(target) == e.crc) { "Checksum mismatch: ${e.name}" }
+                if (e.isSymlink) {
+                    val to = target.readText()
+                    target.delete()
+                    Files.createSymbolicLink(target.toPath(), java.nio.file.Path.of(to))
+                } else if (e.isExecutable) target.setExecutable(true)
                 done += e.compressedSize; onProgress(done)
             }
             i = j + 1
         }
     }
 
-    /** Moves the staged files over the installed ones right away (files not in use). */
-    fun applyNow(plan: Plan, staging: File) {
-        val stagedFiles = staging.walkTopDown().filter { it.isFile }.toList()
-        for (f in stagedFiles) {
-            val target = File(plan.root, f.relativeTo(staging).path)
-            target.parentFile.mkdirs()
-            Files.move(f.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-            val path = target.invariantSeparatorsPath
-            if ("/bin/" in path || "/MacOS/" in path || target.name == "jspawnhelper") target.setExecutable(true)
+    /** Brings the copy in [root] to the contents of an app zip. */
+    fun applyZip(root: File, reader: RangeReader, total: Long, restart: Boolean, onProgress: (Progress) -> Unit): UpdateResult {
+        val remote = relative(centralDirectory(reader, total))
+        val plan = plan(root, remote)
+        Log.i("Delta update: ${plan.changed.size} changed, ${plan.removed.size} removed, ${plan.downloadBytes} bytes")
+        val staging = File(root, ".update/files").apply { deleteRecursively(); mkdirs() }
+        val stage = tr("差分をダウンロード中 ({0} 個のファイル)", plan.changed.size)
+        download(reader, total, plan, remote, staging) { done ->
+            onProgress(Progress(stage, (done / 1024).toInt(), (plan.downloadBytes / 1024).toInt().coerceAtLeast(1), done))
         }
-        plan.removed.forEach { it.delete() }
-        staging.deleteRecursively()
+        onProgress(Progress(tr("アップデートを適用中")))
+        return if (apply(plan, staging, restart)) UpdateResult.RESTARTED_LATER else UpdateResult.RESTART_NOW
+    }
+
+    /** Paths (relative, with /) of everything in [staging], in the order they should be put in place. */
+    private fun ordered(plan: Plan, staging: File): List<String> =
+        staging.walkTopDown().filter { it.isFile || Files.isSymbolicLink(it.toPath()) }.map { it.relativeTo(staging).invariantSeparatorsPath }.toList()
+            // New jars first and the .cfg that lists them last: until then the old version still starts
+            .sortedBy { rel -> if (rel.endsWith(".cfg")) 2 else if (File(plan.root, rel).exists()) 1 else 0 }
+
+    /**
+     * Swaps the staged files in right away (files not in use). Replaced and removed files are kept until everything
+     * succeeded; on any error they are put back, so the old version keeps working.
+     */
+    fun applyNow(plan: Plan, staging: File) {
+        val old = File(staging.parentFile, "old").apply { deleteRecursively(); mkdirs() }
+        val undo = ArrayDeque<() -> Unit>()
+        fun move(from: File, to: File) {
+            to.parentFile.mkdirs()
+            Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            undo.addFirst { Files.move(to.toPath(), from.toPath(), StandardCopyOption.REPLACE_EXISTING) }
+        }
+        try {
+            for (rel in ordered(plan, staging)) {
+                val target = File(plan.root, rel)
+                if (target.exists() || Files.isSymbolicLink(target.toPath())) move(target, File(old, rel))
+                move(File(staging, rel), target)
+            }
+            for (f in plan.removed) move(f, File(old, f.relativeTo(plan.root).path))
+        } catch (e: java.io.IOException) {
+            undo.forEach { runCatching(it) }
+            throw e
+        }
+        staging.parentFile.deleteRecursively()
     }
 
     /**
-     * Puts the staged files in place. On macOS/Linux this happens now (renaming over a file the JVM has open is
-     * safe there); Windows locks files in use, so a hidden script applies them once this process has exited.
+     * Puts the staged files in place. On macOS/Linux this happens now (the JVM keeps reading the files it has open);
+     * Windows locks files in use, so a hidden script applies them once this process has exited.
      * Returns true when the caller must exit for the update to finish.
      */
-    fun apply(plan: Plan, staging: File): Boolean {
+    fun apply(plan: Plan, staging: File, restart: Boolean = true): Boolean {
         if (Platform.os != Os.WINDOWS) { applyNow(plan, staging); return false }
-        val script = File(staging.parentFile, "apply.ps1")
-        val pid = ProcessHandle.current().pid()
-        val exe = System.getProperty("jpackage.app-path")
-        fun q(s: String) = "'" + s.replace("'", "''") + "'"
-        val ps = buildString {
-            appendLine("\$ErrorActionPreference = 'Continue'")
-            appendLine("Wait-Process -Id $pid -ErrorAction SilentlyContinue")
-            appendLine("Start-Sleep -Milliseconds 500")
-            appendLine("\$src = ${q(staging.path)}; \$dst = ${q(plan.root.path)}")
-            appendLine("Get-ChildItem -LiteralPath \$src -Recurse -File | ForEach-Object {")
-            appendLine("  \$t = Join-Path \$dst \$_.FullName.Substring(\$src.Length + 1)")
-            appendLine("  New-Item -ItemType Directory -Force -Path (Split-Path \$t) | Out-Null")
-            appendLine("  for (\$i = 0; \$i -lt 20; \$i++) { try { Move-Item -LiteralPath \$_.FullName -Destination \$t -Force -ErrorAction Stop; break } catch { Start-Sleep -Milliseconds 500 } }")
-            appendLine("}")
-            plan.removed.forEach { appendLine("Remove-Item -LiteralPath ${q(it.path)} -Force -ErrorAction SilentlyContinue") }
-            appendLine("Remove-Item -LiteralPath ${q(staging.parentFile.path)} -Recurse -Force -ErrorAction SilentlyContinue")
-            if (exe != null) appendLine("Start-Process -FilePath ${q(exe)}")
-        }
-        // UTF-8 with BOM so PowerShell 5 reads non-ASCII paths (e.g. a Japanese user name) correctly
-        script.writeBytes(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + ps.toByteArray(StandardCharsets.UTF_8))
+        val script = File.createTempFile("m3e-update-", ".ps1")
+        Windows.writeScript(script, windowsScript(plan, staging, restart))
         Windows.runHidden("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script.path)
         return true
+    }
+
+    /** The same swap with rollback as [applyNow], as a PowerShell script that first waits for this process to exit. */
+    private fun windowsScript(plan: Plan, staging: File, restart: Boolean): String = buildString {
+        val q = Windows::quote
+        val work = staging.parentFile
+        appendLine("\$ErrorActionPreference = 'Stop'")
+        appendLine("Wait-Process -Id ${ProcessHandle.current().pid()} -ErrorAction SilentlyContinue")
+        appendLine("\$root = ${q(plan.root.path)}; \$new = ${q(staging.path)}; \$old = ${q(File(work, "old").path)}")
+        appendLine("\$put = @(${ordered(plan, staging).joinToString(",") { q(it.replace('/', '\\')) }})")
+        appendLine("\$del = @(${plan.removed.joinToString(",") { q(it.relativeTo(plan.root).path) }})")
+        append("""
+            ${'$'}undo = New-Object System.Collections.Generic.Stack[object]
+            function Move-Retry(${'$'}from, ${'$'}to) {
+              New-Item -ItemType Directory -Force -Path (Split-Path ${'$'}to) | Out-Null
+              for (${'$'}i = 0; ; ${'$'}i++) {
+                try { Move-Item -LiteralPath ${'$'}from -Destination ${'$'}to -Force; break }
+                catch { if (${'$'}i -ge 20) { throw }; Start-Sleep -Milliseconds 500 }
+              }
+              ${'$'}undo.Push(@(${'$'}from, ${'$'}to))
+            }
+            try {
+              foreach (${'$'}r in ${'$'}put) {
+                ${'$'}t = Join-Path ${'$'}root ${'$'}r
+                if (Test-Path -LiteralPath ${'$'}t) { Move-Retry ${'$'}t (Join-Path ${'$'}old ${'$'}r) }
+                Move-Retry (Join-Path ${'$'}new ${'$'}r) ${'$'}t
+              }
+              foreach (${'$'}r in ${'$'}del) { Move-Retry (Join-Path ${'$'}root ${'$'}r) (Join-Path ${'$'}old ${'$'}r) }
+            } catch {
+              while (${'$'}undo.Count -gt 0) {
+                ${'$'}m = ${'$'}undo.Pop()
+                try { Move-Item -LiteralPath ${'$'}m[1] -Destination ${'$'}m[0] -Force } catch { }
+              }
+            }
+        """.trimIndent())
+        appendLine()
+        appendLine("Remove-Item -LiteralPath ${q(work.path)} -Recurse -Force -ErrorAction SilentlyContinue")
+        val exe = System.getProperty("jpackage.app-path")
+        if (restart && exe != null) appendLine("Start-Process -FilePath ${q(exe)}")
+        appendLine("Remove-Item -LiteralPath \$MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue")
     }
 }
 
 /** Windows helpers shared by the updater and the setup. */
 object Windows {
+    /** A single-quoted PowerShell string. */
+    fun quote(s: String) = "'" + s.replace("'", "''") + "'"
+
+    /** UTF-8 with BOM, so PowerShell 5 reads non-ASCII paths (e.g. a Japanese user name) correctly. */
+    fun writeScript(f: File, text: String) =
+        f.writeBytes(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + text.toByteArray(StandardCharsets.UTF_8))
+
     /** Starts a program with no console window, through a tiny VBScript (wscript itself has no window). */
     fun runHidden(vararg cmd: String) {
         val line = cmd.joinToString(" ") { "\"" + it + "\"" }.replace("\"", "\"\"")
@@ -242,7 +327,7 @@ object Windows {
     /** Runs a PowerShell script hidden and waits for it. */
     fun powershell(script: String): Int {
         val f = File.createTempFile("m3e-", ".ps1")
-        f.writeBytes(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + script.toByteArray(StandardCharsets.UTF_8))
+        writeScript(f, script)
         return try {
             ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", f.path)
                 .redirectErrorStream(true).start().let { p -> p.inputStream.readBytes(); p.waitFor() }

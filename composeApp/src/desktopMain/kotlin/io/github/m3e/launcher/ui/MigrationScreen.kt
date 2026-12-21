@@ -50,11 +50,11 @@ import java.io.File
 @Composable
 fun MigrationScreen(
     onExit: () -> Unit,
-    install: (File, (Float) -> Unit) -> Unit = { dir, p -> SelfInstall.install(SelfInstall.Options(dir)) { d, t -> p(d.toFloat() / t) } },
+    install: (File, (Float) -> Unit) -> File = { dir, p -> SelfInstall.install(SelfInstall.Options(dir)) { d, t -> p(d.toFloat() / t) } },
     finish: (File) -> Unit = Migration::finish,
 ) = LauncherTheme(seed = Color(0xFF6750A4)) {
     val scope = rememberCoroutineScope()
-    val dir = remember { SelfInstall.defaultDir() }
+    var dir by remember { mutableStateOf(SelfInstall.targetFor(SelfInstall.defaultDir())) }
     var working by remember { mutableStateOf(false) }
     var done by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -91,7 +91,7 @@ fun MigrationScreen(
                             scope.launch {
                                 val r = withContext(Dispatchers.IO) { runCatching { install(dir) { progress = it } } }
                                 working = false
-                                r.onSuccess { done = true }.onFailure { error = it.message ?: it.toString() }
+                                r.onSuccess { dir = it; done = true }.onFailure { error = it.message ?: it.toString() }
                             }
                         },
                         enabled = !working,

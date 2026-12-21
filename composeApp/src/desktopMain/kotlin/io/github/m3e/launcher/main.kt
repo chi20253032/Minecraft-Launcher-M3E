@@ -14,6 +14,7 @@ import io.github.m3e.launcher.ui.SetupScreen
 import io.github.m3e.launcher.ui.UninstallScreen
 
 fun main(args: Array<String>) {
+    io.github.m3e.launcher.core.Cli.run(args.toList())?.let { kotlin.system.exitProcess(it) }
     when {
         "--setup" in args -> setupWindow { onExit -> SetupScreen(onExit) }
         "--uninstall" in args -> setupWindow { onExit -> UninstallScreen(onExit) }
@@ -25,14 +26,17 @@ fun main(args: Array<String>) {
                 state = rememberWindowState(placement = androidx.compose.ui.window.WindowPlacement.Maximized),
             ) { io.github.m3e.launcher.ui.MigrationScreen(::exitApplication) }
         }
-        else -> launcher()
+        else -> {
+            kotlin.concurrent.thread(isDaemon = true) { runCatching { io.github.m3e.launcher.core.SelfInstall.refreshRegistration() } }
+            launcher()
+        }
     }
 }
 
 /** A small fixed-size window for the M3E setup / uninstaller. */
-private fun setupWindow(onClose: () -> Unit = {}, content: @androidx.compose.runtime.Composable (() -> Unit) -> Unit) = application {
+private fun setupWindow(content: @androidx.compose.runtime.Composable (() -> Unit) -> Unit) = application {
     Window(
-        onCloseRequest = { onClose(); exitApplication() },
+        onCloseRequest = ::exitApplication,
         title = "M3E Launcher Setup",
         state = rememberWindowState(width = 760.dp, height = 660.dp),
     ) { content(::exitApplication) }
