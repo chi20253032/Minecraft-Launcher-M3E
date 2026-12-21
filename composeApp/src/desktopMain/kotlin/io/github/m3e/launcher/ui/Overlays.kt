@@ -55,6 +55,7 @@ fun CommandPalette(state: AppState) {
     val pages = listOf(
         Destination.HOME to "ホーム", Destination.INSTANCES to "インスタンス", Destination.DISCOVER to "探す",
         Destination.IMPORT to "引き継ぎ", Destination.ACCOUNTS to "アカウント", Destination.SETTINGS to "設定",
+        Destination.RECORDS to "プレイ記録",
     )
     val all = buildList {
         state.instances.forEach { inst ->

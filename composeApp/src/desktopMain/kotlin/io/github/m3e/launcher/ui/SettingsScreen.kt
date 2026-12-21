@@ -115,6 +115,7 @@ fun SettingsScreen(state: AppState) {
         Text(tr("ログイン情報の保存先: {0}", state.storage.secrets.name), style = MaterialTheme.typography.bodySmall)
         Text(state.storage.root.path, style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = { Platform.openFolder(state.storage.root) }) { Text(tr("データフォルダを開く")) }
+        DataSection(state)
     }
 }
 

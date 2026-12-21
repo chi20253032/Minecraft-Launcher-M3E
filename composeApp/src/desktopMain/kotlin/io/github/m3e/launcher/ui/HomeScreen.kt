@@ -6,12 +6,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
@@ -45,7 +48,10 @@ import io.github.m3e.launcher.model.Instance
 fun HomeScreen(state: AppState) {
     val account = state.selectedAccount
     val last = state.instances.maxByOrNull { maxOf(it.lastPlayed, it.createdAt) }
-    Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+    val feed by androidx.compose.runtime.produceState<HomeFeed?>(null, state.instances.toList(), state.running.isEmpty()) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { loadHomeFeed(state) }.getOrNull() }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(24.dp)) {
         Text(if (account != null) tr("おかえりなさい、{0}", account.name) else tr("ようこそ"), style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.SemiBold)
 
         state.appUpdate?.let { u ->
@@ -53,7 +59,8 @@ fun HomeScreen(state: AppState) {
                 Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(tr("新しいバージョン {0} があります", u.version), style = MaterialTheme.typography.titleMedium)
-                        if (u.notes.isNotBlank()) Text(u.notes.lines().take(3).joinToString("\n"), style = MaterialTheme.typography.bodySmall)
+                        if (u.notes.isNotBlank()) Text(u.notes.lines().filter { it.isNotBlank() && !it.startsWith("#") && !it.startsWith("**Full") }.take(3)
+                            .joinToString("\n") { it.replace(Regex(" by @\\S+ in https?://\\S+$"), "") }, style = MaterialTheme.typography.bodySmall)
                     }
                     FilledTonalButton(onClick = state::installAppUpdate, enabled = !state.progress.containsKey("update")) { Text(tr("アップデート")) }
                 }
@@ -89,6 +96,9 @@ fun HomeScreen(state: AppState) {
             }
         }
         ProgressPanel(last?.let { state.progress[it.id] })
+
+        ContinueRow(state, feed?.places.orEmpty())
+        ScreenshotRow(feed?.shots.orEmpty())
 
         if (state.instances.size > 1) {
             Text(tr("最近のインスタンス"), style = MaterialTheme.typography.titleLarge)
@@ -136,7 +146,7 @@ fun PlayButton(state: AppState, inst: Instance, large: Boolean) {
         installMode -> if (installed) tr("インストール済み") else tr("インストール")
         else -> tr("プレイ")
     }
-    val onClick = { if (isRunning) state.kill(inst) else if (installMode) state.installOnly(inst) else state.play(inst) }
+    val onClick: () -> Unit = { if (isRunning) state.kill(inst) else if (installMode) state.installOnly(inst) else state.play(inst) }
     val enabled = !busy && !(installMode && installed)
     if (large) {
         Button(

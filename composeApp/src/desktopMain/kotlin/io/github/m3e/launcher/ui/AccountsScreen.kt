@@ -117,8 +117,10 @@ private fun SkinSection(state: AppState, a: io.github.m3e.launcher.model.Account
     Text(tr("スキンとマント"), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 12.dp))
     Card(shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
         Row(Modifier.padding(20.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) { SkinPreview(skin, cape, slimNow, back = false); Text(tr("前"), style = MaterialTheme.typography.labelSmall) }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) { SkinPreview(skin, cape, slimNow, back = true); Text(tr("後ろ"), style = MaterialTheme.typography.labelSmall) }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                SkinModel(skin, cape, slim)
+                Text(tr("ドラッグで回転"), style = MaterialTheme.typography.labelSmall)
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(tr("腕の太さ"), style = MaterialTheme.typography.labelLarge)
                 ConnectedChoice(listOf(false, true), slim, { if (it) tr("細い (Alex)") else tr("標準 (Steve)") }, { slim = it })
@@ -134,7 +136,7 @@ private fun SkinSection(state: AppState, a: io.github.m3e.launcher.model.Account
                     androidx.compose.material3.FilterChip(profile?.activeCape == null, { state.profiles.setCape(a, null) }, label = { Text(tr("なし")) })
                     capes.forEach { c -> androidx.compose.material3.FilterChip(c.state == "ACTIVE", { state.profiles.setCape(a, c.id) }, label = { Text(c.alias.ifBlank { c.id.take(8) }) }) }
                 }
-                Text(tr("プレビューは平面表示です。変更はゲームとサーバーに数分で反映されます。"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("変更はゲームとサーバーに数分で反映されます。"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
