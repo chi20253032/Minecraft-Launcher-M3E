@@ -6,8 +6,9 @@ $T = Join-Path $env:RUNNER_TEMP 'e2e'; New-Item -ItemType Directory -Force $T | 
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\M3ELauncher'
 $desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'M3E Launcher.lnk'
 $start = Join-Path ([Environment]::GetFolderPath('Programs')) 'M3E Launcher.lnk'
-# A folder with other files in it, a space and Japanese characters
-$parent = Join-Path $T 'ゲーム folder'; New-Item -ItemType Directory -Force $parent | Out-Null
+# A folder with other files in it, a space and a non-ASCII letter. (The runner's code page has no Japanese:
+# Windows itself would turn those letters into ? before the launcher sees them.)
+$parent = Join-Path $T 'Jeux été folder'; New-Item -ItemType Directory -Force $parent | Out-Null
 Set-Content (Join-Path $parent 'other.txt') 'mine'
 $dir = Join-Path $parent 'M3E Launcher'; $exe = Join-Path $dir 'M3E Launcher.exe'
 
@@ -18,7 +19,7 @@ function Until([scriptblock] $cond, $what) {
 }
 function Run($file, $argList) {
   $p = Start-Process -FilePath $file -ArgumentList $argList -PassThru -Wait
-  if ($p.ExitCode -ne 0) { throw "FAIL: $file $argList exited with $($p.ExitCode)" }
+  if ($p.ExitCode -ne 0) { Get-Content (Join-Path $env:TEMP 'm3e-launcher-setup.log') -ErrorAction SilentlyContinue | Write-Host; throw "FAIL: $file $argList exited with $($p.ExitCode)" }
 }
 function Info { $f = Join-Path $T 'v.txt'; Remove-Item $f -ErrorAction SilentlyContinue; Run $exe "`"--version-file=$f`""; Get-Content $f -Encoding UTF8 }
 function MsiEntries {

@@ -42,5 +42,10 @@ object Cli {
         DeltaUpdate.applyZip(root, reader, total, restart = false) {}
     }
 
-    private fun fail(e: Exception): Int { System.err.println(e); return 1 }
+    /** There is no console on Windows, so the reason also goes to a file in the temporary folder. */
+    private fun fail(e: Exception): Int {
+        System.err.println(e)
+        runCatching { File(System.getProperty("java.io.tmpdir"), "m3e-launcher-setup.log").writeText(Log.stackTrace(e)) }
+        return 1
+    }
 }
